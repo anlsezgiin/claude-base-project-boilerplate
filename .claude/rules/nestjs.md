@@ -1,19 +1,20 @@
 ---
 paths:
-  - "src/**"
-  - "test/**"
+  - "apps/api/**"
 ---
 
 # NestJS code rules
+
+All paths below start in `apps/api/`.
 
 ## Where code goes
 
 ```
 src/
-├── main.ts, app.module.ts, load-env.ts, migrate.ts
+├── main.ts, app.module.ts, load-env.ts, instrument.ts, migrate.ts
 ├── swagger/setup-swagger.ts
 └── modules/
-    ├── shared/     used by 3+ modules: common/ (config, decorators, dto, enums, errors, filters, guards, interceptors, types, utils), database/, redis/
+    ├── shared/     used by 3+ modules: common/ (config, decorators, dto, enums, errors, filters, guards, interceptors, types, utils), database/, error-tracking/, redis/
     ├── platform/   one infra concern per folder: auth, mail, queue, webhooks, health, internal, seeds
     ├── user/       features the mobile/web app calls (create when the first one lands)
     ├── admin/      admin panel features (create when the first one lands)
@@ -30,6 +31,7 @@ Feature folder: `<feature>.module.ts`, `.controller.ts`, `.service.ts`, `.reposi
 - **Layers**: controller (HTTP, Swagger, validation) → service (business logic, throws) → repository (Drizzle queries only). A service never injects the database.
 - **Responses**: controllers return the plain object or DTO. The interceptor wraps it as `{ success: true, data, meta? }`. Never build the envelope yourself.
 - **Errors**: throw `DomainException(<code>)` with a code from `shared/common/errors/`, or a Nest `HttpException`. Never `throw new Error()` in request code. 400 = bad input, 422 = valid input that breaks a business rule.
+- **Error tracking**: 5xx errors and finally failed jobs are reported by themselves. A new queue processor calls `reportFailedJob` in `onFailed`. Pass only fixed names and IDs, never input or a message.
 - **Auth**: every route needs a JWT unless it has `@Public()`. Use `@Roles(UserRole.ADMIN)` for admin routes. Use `@ApiKeyAuth()` for server-to-server routes.
 - **Domains stay apart**: a feature never imports another feature's service, repository or tables. Share through `shared/` or an injection token.
 - **Vendors behind a service**: SDK types never leave their `platform/<concern>/` folder.

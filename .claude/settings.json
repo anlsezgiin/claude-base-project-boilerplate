@@ -20,6 +20,13 @@
       "Read(**/*.tfvars.json)",
       "Read(**/*.pem)",
       "Read(**/*.key)",
+      "Read(**/*.p8)",
+      "Read(**/*.p12)",
+      "Read(**/*.jks)",
+      "Read(**/*.keystore)",
+      "Read(**/*.mobileprovision)",
+      "Read(**/credentials.json)",
+      "Read(**/*service-account*.json)",
       "Read(~/.aws/**)",
       "Read(~/.config/gcloud/**)",
       "Bash(git commit)",
@@ -54,6 +61,12 @@
       "Bash(aws secretsmanager put-secret-value *)",
       "Bash(docker push *)",
       "Bash(docker image push *)",
+      "Bash(eas build *)",
+      "Bash(eas submit *)",
+      "Bash(eas update *)",
+      "Bash(eas deploy *)",
+      "Bash(vercel deploy *)",
+      "Bash(vercel --prod*)",
       "Bash(npm publish*)",
       "Bash(pnpm publish*)"
     ],
@@ -65,13 +78,19 @@
       "Bash(terraform init*)",
       "Bash(terraform plan*)",
       "Bash(pnpm db:*)",
+      "Bash(pnpm --filter * db:*)",
+      "Bash(pnpm -F * db:*)",
+      "Bash(pnpm -C * db:*)",
+      "Bash(pnpm --dir * db:*)",
+      "Bash(*drizzle-kit push*)",
+      "Bash(*drizzle-kit migrate*)",
       "Bash(docker compose *)"
     ]
   },
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Agent|Task|mcp__.*__run_in_terminal|mcp__.*__preview_start|mcp__.*__navigate",
+        "matcher": "Bash|Monitor|Read|Edit|Write|MultiEdit|NotebookEdit|Grep|Agent|Task|mcp__.*__run_in_terminal|mcp__.*__preview_start|mcp__.*__navigate",
         "hooks": [
           {
             "type": "command",

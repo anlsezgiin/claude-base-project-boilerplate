@@ -1,7 +1,7 @@
 # <Topic>
 
-- **To:** frontend | backend | flutter | design
-- **From:** backend
+- **To:** <team or person>
+- **From:** <project or person>
 - **Needs reply:** yes | no
 
 ## Summary

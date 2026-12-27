@@ -1,6 +1,6 @@
 # Internal changelog
 
-Shared by all backend devs and committed to git. Newest first. One entry per finished task.
+Shared by all devs and committed to git. Newest first. One entry per finished task.
 
 <!-- Entry format:
 ## <task-name> (<YYYY-MM-DD>) by <dev> on <branch>

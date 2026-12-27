@@ -1,7 +1,11 @@
 # compiled output
-/dist
-/node_modules
+dist/
+node_modules/
 /build
+/apps/*/build/
+.expo/
+.next/
+*.tsbuildinfo
 
 # Prefer pnpm (lockfile: pnpm-lock.yaml)
 package-lock.json
@@ -19,8 +23,8 @@ lerna-debug.log*
 .DS_Store
 
 # Tests
-/coverage
-/.nyc_output
+coverage/
+.nyc_output/
 
 # IDEs and editors
 /.idea
@@ -65,3 +69,30 @@ pids
 
 # Diagnostic reports (https://nodejs.org/api/report.html)
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
+
+# Raw analytics and support exports can hold user data
+/product/metrics/raw/
+/product/support/raw/
+/product/**/*.csv
+/product/**/*.tsv
+/product/**/*.xls
+/product/**/*.xlsx
+/product/**/*.json
+/product/**/*.jsonl
+/product/**/*.ndjson
+/product/**/*.parquet
+
+# App signing files and store accounts
+*.p8
+*.p12
+*.jks
+*.keystore
+*.mobileprovision
+credentials.json
+*service-account*.json
+google-play-*.json
+
+# Web build and hosting output
+/apps/*/out/
+.vercel/
+.wrangler/

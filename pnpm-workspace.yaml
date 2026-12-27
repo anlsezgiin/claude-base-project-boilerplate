@@ -1,5 +1,5 @@
 packages:
-  - '.'
+  - 'apps/*'
 
 # Do not install package versions younger than 3 days (protects against fresh malware releases).
 minimumReleaseAge: 4320

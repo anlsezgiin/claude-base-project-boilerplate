@@ -1,6 +1,6 @@
 ---
 name: compare-branches
-description: Before any commit in a project with more than one backend dev, compare this branch with the base branch and the other devs' active branches. Finds files changed on both sides and real merge conflicts. Read-only, never merges or switches branches.
+description: Before any commit in a project with more than one dev, compare this branch with the base branch and the other devs' active branches. Finds files changed on both sides and real merge conflicts. Read-only, never merges or switches branches.
 allowed-tools: Bash(git fetch *), Bash(git status *), Bash(git rev-parse *), Bash(git merge-base *), Bash(git merge-tree *), Bash(git diff *), Bash(git log *), Bash(git for-each-ref *)
 ---
 

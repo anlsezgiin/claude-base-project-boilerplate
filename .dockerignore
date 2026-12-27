@@ -1,26 +1,40 @@
-node_modules
-dist
-coverage
-.nyc_output
+**/node_modules
+**/dist
+**/coverage
+**/.nyc_output
 
 .git
 .github
 .husky
-.vscode
-.idea
+.claude
+**/.vscode
+**/.idea
 
-.env
-.env.*
-!.env.example
+**/.env
+**/.env.*
+!**/.env.example
 
-*.log
-*.md
-docs
-test
+**/*.log
+**/*.md
+**/test
 **/*.spec.ts
 **/*.e2e-spec.ts
 
-Dockerfile
+# The API image needs only apps/api and the root workspace files.
+apps/mobile
+apps/web
+apps/admin
+design
+marketing
+store
+product
+docs
+tasks
+communication
+internal
+infra
+
+**/Dockerfile
 docker-compose.yml
 .dockerignore
 .gitignore

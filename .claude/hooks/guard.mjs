@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// PreToolUse guard for the team rules: env and secret files, commit/push/deploy, tests by the tester only, and tester writes.
+// PreToolUse guard for the team rules: env and secret files, commit/push/deploy, tests by the tester only, and role folders.
 // Exit code 2 blocks the call; it stops mistakes and is not a sandbox.
 import {
   lstatSync,
@@ -38,7 +38,16 @@ const EXECUTORS = new Set([
   ...LAUNCHERS,
   ...PACKAGE_MANAGERS,
 ]);
-const RUNNERS = new Set(['jest', 'vitest', 'mocha', 'ava']);
+const RUNNERS = new Set([
+  'jest',
+  'vitest',
+  'mocha',
+  'ava',
+  'playwright',
+  'maestro',
+  'detox',
+  'cypress',
+]);
 const FIXERS = new Set(['oxfmt', 'oxlint']);
 const SHELLS = new Set([
   'sh',
@@ -332,6 +341,49 @@ const DEPLOY_TOOL_READS = new Set([
   'help',
   'version',
 ]);
+// Dev servers that also start without a command, with their options that take a value.
+const START_TOOLS = new Map([
+  ['expo', new Set()],
+  ['next', new Set()],
+  [
+    'vite',
+    new Set(['-c', '--config', '-m', '--mode', '--base', '-l', '--logLevel']),
+  ],
+]);
+// App and web hosting CLIs. A bare `vercel` already deploys, so only these read commands may run.
+// They must come first: in `vercel --cwd ls` the word `ls` is a folder.
+const SHIP_TOOLS = new Set([
+  'eas',
+  'eas-cli',
+  'vercel',
+  'vc',
+  'netlify',
+  'netlify-cli',
+  'ntl',
+  'wrangler',
+  'firebase',
+  'firebase-tools',
+  'fastlane',
+]);
+const SHIP_TOOL_READS =
+  /^(help|version|whoami|status|list|ls|inspect|logs|lanes|(build|submit|update|channel|branch|project|workflow):(list|view|info))$/;
+// `testflight` builds and submits in one step, the other sends project details to Expo.
+const NEVER_RUN = new Set(['testflight', 'submit-expo-feedback']);
+// The files each role agent may write with the file tools. The PM (main session) has no limit.
+const ROLE_FOLDERS = new Map([
+  ['backend', ['apps/api/', 'infra/', 'docker-compose.yml']],
+  ['mobile', ['apps/mobile/']],
+  ['web', ['apps/web/', 'apps/admin/']],
+  ['designer', ['design/']],
+  ['marketing', ['marketing/']],
+  ['release', ['store/']],
+  ['researcher', ['product/research/']],
+  ['growth', ['product/metrics/']],
+  ['legal', ['product/legal/']],
+  ['analyst', ['product/brief/', 'product/specs/']],
+  ['support', ['product/support/']],
+  ['security', []],
+]);
 // `aws-vault exec` options that take a value, before the profile name.
 const AWS_VAULT_VALUE_FLAGS = new Set([
   '-d',
@@ -386,9 +438,9 @@ const ENV_SAMPLES = [
   '.env.backup',
   '.env.old',
 ];
-// Terraform variable files, private keys and SSH keys, plus folders that hold cloud and GitHub credentials.
+// Terraform variable files, private and app signing keys, store accounts and SSH keys, plus folders that hold cloud and GitHub credentials.
 const SECRET_FILE =
-  /(\.(tfvars|tfvars\.json|pem|key)|(^|\/)id_(rsa|dsa|ecdsa|ed25519)\S*)$/i;
+  /(\.(tfvars|tfvars\.json|pem|key|p8|p12|jks|keystore|mobileprovision)|(^|\/)credentials\.json|service-account[^/]*\.json|(^|\/)id_(rsa|dsa|ecdsa|ed25519)\S*)$/i;
 // The folder itself counts too (`cp -r ~/.aws x`, `-v ~/.aws:/root/.aws`), so its files cannot be copied out.
 const SECRET_PATH =
   /(^|\/)\.(aws|ssh)(\/|:|$)|(^|\/)\.config\/(gcloud|gh)(\/|:|$)/i;
@@ -406,13 +458,17 @@ const NO_DEPLOY =
 const NO_AWS_WRITE =
   'Only read-only AWS CLI calls (describe-*, list-*, get-*, wait) are allowed. Cloud changes are for people.';
 const NO_TESTS =
-  'Only the tester session runs tests. End your turn with a tester prompt.';
+  'Only the tester and test-runner agents run tests. Ask the PM for a test round.';
 const NO_APP_START =
-  'Starting the app is a smoke test. Leave it to the tester session, or the user can run it.';
-const NO_TESTER_SUBAGENT =
-  'The tester runs in its own session. End your turn with a tester prompt.';
+  'Starting the app is a smoke test. Leave it to the tester agent, or the user can run it.';
+const NO_CODEX_BYPASS =
+  'Codex must keep its sandbox: use -s workspace-write or -s read-only.';
+const NO_ROLE_SPAWN =
+  'Only the PM (main session) starts role agents. The tester may start the test-runner.';
+const ROLE_SCOPE =
+  'This role may only write in its own folder (see CLAUDE.md, Where things live). Put the rest in your report.';
 const NO_NESTED_CLAUDE =
-  'Do not start another Claude session from here. The user runs the coder and tester sessions.';
+  'Do not start another Claude session from Bash. The PM uses the Agent tool.';
 const NO_DYNAMIC_COMMAND =
   'The command name or subcommand is a variable, $(...) or a glob, so it cannot be checked. Write it out.';
 const NO_PIPED_SHELL =
@@ -426,7 +482,7 @@ const NO_HEREDOC_DELIMITER =
 const NO_DATA_DELETE =
   'Never delete Docker volumes or data. The user can do it.';
 const TESTER_SCOPE =
-  'The tester may only write *.spec.ts, files in test/ and MDs in tasks/, also through Bash (temp files: use an absolute path like /tmp/x). Put app-code fixes in tasks/corrections/.';
+  'The tester may only write *.spec.ts(x), *.test.ts(x), files in test/, apps/*/test/ and apps/*/e2e/, and MDs in tasks/, also through Bash (temp files: use an absolute path like /tmp/x). Put app-code fixes in tasks/corrections/.';
 
 // Folders that `cd` or `pushd` moved to earlier in the command line. Tester paths are checked from each of them.
 const cdTargets = [];
@@ -458,8 +514,9 @@ try {
 
 const tool = String(input?.tool_name ?? '');
 const args = input?.tool_input ?? {};
-// The tester subagent or a session started with `claude --agent tester`. Claude Code sets agent_type, not the model.
-const isTester = input?.agent_type === 'tester';
+// The tester agent and its test-runner. Claude Code sets agent_type, not the model. It is empty in the main session (the PM).
+const role = input?.agent_type;
+const isTester = role === 'tester' || role === 'test-runner';
 const projectDir = realPathOf(
   resolve(process.env.CLAUDE_PROJECT_DIR ?? input?.cwd ?? process.cwd()),
 );
@@ -479,14 +536,23 @@ if (FILE_TOOLS.has(tool)) {
     !isTempPath(filePath)
   )
     block(TESTER_SCOPE);
+  if (
+    ROLE_FOLDERS.has(role) &&
+    WRITE_TOOLS.has(tool) &&
+    !isRoleFile(filePath) &&
+    !isTempPath(filePath)
+  )
+    block(ROLE_SCOPE);
 }
-if (
-  ['Agent', 'Task'].includes(tool) &&
-  String(args.subagent_type ?? '')
+if (['Agent', 'Task'].includes(tool) && role) {
+  const target = String(args.subagent_type ?? '')
     .trim()
-    .toLowerCase() === 'tester'
-)
-  block(NO_TESTER_SUBAGENT);
+    .toLowerCase();
+  const isRole = (name) =>
+    ROLE_FOLDERS.has(name) || ['tester', 'test-runner'].includes(name);
+  const allowed = role === 'tester' && target === 'test-runner';
+  if ((isRole(role) || isRole(target)) && !allowed) block(NO_ROLE_SPAWN);
+}
 if (tool === 'Grep') {
   const path = String(args.path ?? '');
   if (
@@ -499,7 +565,10 @@ if (tool === 'Grep') {
   }
   if (SECRET_FILE.test(path) || (path && isSecretPath(path))) block(NO_SECRETS);
 }
-if (tool === 'Bash' || /^mcp__.+__run_in_terminal$/.test(tool)) {
+if (
+  ['Bash', 'Monitor'].includes(tool) ||
+  /^mcp__.+__run_in_terminal$/.test(tool)
+) {
   checkCommand(String(args.command ?? ''));
 }
 if (/^mcp__.+__(preview_start|navigate)$/.test(tool)) {
@@ -777,7 +846,7 @@ function globMatchesEnv(glob) {
   }
 }
 
-/** ENV_SAMPLES plus the env file names in the top two folder levels of the project. Names only, never content. */
+/** ENV_SAMPLES plus the env file names in the top two folder levels and in `apps/*`. Names only, never content. */
 function envSamples() {
   if (envNames) return envNames;
   const names = new Set(ENV_SAMPLES);
@@ -790,6 +859,8 @@ function envSamples() {
       folders.push(join(projectDir, entry.name));
     }
   }
+  for (const entry of listFolder(join(projectDir, 'apps')))
+    if (entry.isDirectory()) folders.push(join(projectDir, 'apps', entry.name));
   for (const folder of folders) {
     for (const entry of listFolder(folder))
       if (ENV_NAME.test(entry.name)) names.add(entry.name);
@@ -1524,6 +1595,8 @@ function launched(words) {
     const script = skipOptions(words.slice(1));
     return FIXERS.has(commandName(script[0])) ? script : null;
   }
+  if (['bundle', 'bundler'].includes(name) && words[1] === 'exec')
+    return skipOptions(words.slice(2));
   if (!PACKAGE_MANAGERS.has(name)) return null;
   const script = scriptName(words);
   const at = words.indexOf(script);
@@ -1535,6 +1608,9 @@ function launched(words) {
   return RUNNERS.has(script) ||
     FIXERS.has(script) ||
     DEPLOY_TOOLS.has(script) ||
+    SHIP_TOOLS.has(script) ||
+    NEVER_RUN.has(script) ||
+    START_TOOLS.has(script) ||
     TERRAFORMS.has(script)
     ? words.slice(at)
     : null;
@@ -1551,7 +1627,8 @@ function commandRule(words, depth = 0) {
   if (
     GUARDED_TOOLS.has(name) ||
     TERRAFORMS.has(name) ||
-    DEPLOY_TOOLS.has(name)
+    DEPLOY_TOOLS.has(name) ||
+    SHIP_TOOLS.has(name)
   ) {
     const flags =
       {
@@ -1672,6 +1749,22 @@ function hardRule(words) {
     const [command] = skipOptions(words.slice(1));
     if (command && !DEPLOY_TOOL_READS.has(command)) return NO_DEPLOY;
   }
+  if (NEVER_RUN.has(name)) return NO_DEPLOY;
+  if (
+    name === 'codex' &&
+    words.some((word) => /^--(yolo|dangerously-)|danger-full-access/.test(word))
+  )
+    return NO_CODEX_BYPASS;
+  if (
+    PACKAGE_MANAGERS.has(name) &&
+    /^(deploy|release|submit|ship)(:|$)/.test(scriptName(words))
+  )
+    return NO_DEPLOY;
+  if (SHIP_TOOLS.has(name)) {
+    if (!isInfoCall(words) && !SHIP_TOOL_READS.test(words[1] ?? ''))
+      return NO_DEPLOY;
+  }
+  if (name === 'expo' && sub === 'publish') return NO_DEPLOY;
   if (PACKAGE_MANAGERS.has(name) && words.includes('publish')) return NO_DEPLOY;
   if (
     PACKAGE_MANAGERS.has(name) &&
@@ -1789,6 +1882,9 @@ function secretRule(words) {
 function isTestRun(words, depth = 0) {
   if (depth > MAX_NESTING) return true;
   const name = commandName(words[0]);
+  // Downloading browsers is an install, not a test run.
+  if (name === 'playwright' && (isInfoCall(words) || words[1] === 'install'))
+    return false;
   if (RUNNERS.has(name)) return true;
   const inner = launched(words);
   if (inner) return inner.length > 0 && isTestRun(inner, depth + 1);
@@ -1803,7 +1899,13 @@ function isTestRun(words, depth = 0) {
   );
 }
 
-function isAppStart(words) {
+/** Only asks for the version or the help text. */
+function isInfoCall(words) {
+  return words.length === 2 && INFO_ARGS.has(words[1]);
+}
+
+function isAppStart(words, depth = 0) {
+  if (depth > MAX_NESTING) return true;
   const name = commandName(words[0]);
   if (
     words.includes('start') &&
@@ -1818,7 +1920,7 @@ function isAppStart(words) {
     return true;
   if (
     PACKAGE_MANAGERS.has(name) &&
-    /^(start|dev|serve)(:|$)/.test(scriptName(words))
+    /^(start|dev|serve|ios|android|web)(:|$)/.test(scriptName(words))
   )
     return true;
   if (
@@ -1826,6 +1928,15 @@ function isAppStart(words) {
     words.slice(1).some((word) => word === '.' || word === './')
   )
     return true;
+  if (START_TOOLS.has(name) && !isInfoCall(words)) {
+    const [command = ''] = skipOptions(words.slice(1), START_TOOLS.get(name));
+    if (/^(|start|dev|serve|preview|run:.*)$/.test(command)) return true;
+    // `vite some-folder` serves that folder.
+    if (name === 'vite' && !['build', 'optimize'].includes(command))
+      return true;
+  }
+  const inner = launched(words) ?? pnpmFallback(words);
+  if (inner?.length && isAppStart(inner, depth + 1)) return true;
   // Runs the entry file directly: `node dist/src/main.js`, `npx ts-node src/main.ts`.
   return (
     EXECUTORS.has(name) &&
@@ -1926,9 +2037,21 @@ function isTesterFile(filePath) {
   const rel = projectPath(filePath);
   return (
     rel !== null &&
-    (/\.(spec|e2e-spec)\.ts$/.test(rel) ||
-      rel.startsWith('test/') ||
+    (/\.(spec|e2e-spec|test)\.tsx?$/.test(rel) ||
+      /^(apps\/[^/]+\/)?test\//.test(rel) ||
+      /^apps\/[^/]+\/e2e\//.test(rel) ||
       (rel.startsWith('tasks/') && rel.endsWith('.md')))
+  );
+}
+
+/** A file in the folders of the current role. */
+function isRoleFile(filePath) {
+  const rel = projectPath(filePath);
+  return (
+    rel !== null &&
+    ROLE_FOLDERS.get(role).some((folder) =>
+      folder.endsWith('/') ? rel.startsWith(folder) : rel === folder,
+    )
   );
 }
 
@@ -1946,7 +2069,7 @@ function isAppPath(target) {
     const rel = projectPath(full);
     return (
       rel !== null &&
-      !/^(dist|coverage|node_modules)(\/|$)/.test(rel) &&
+      !/^(apps\/[^/]+\/)?(dist|coverage|node_modules)(\/|$)/.test(rel) &&
       !isTesterFile(full)
     );
   });
