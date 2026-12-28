@@ -16,7 +16,7 @@ src/
 └── modules/
     ├── shared/     used by 3+ modules: common/ (config, decorators, dto, enums, errors, filters, guards, interceptors, types, utils), database/, error-tracking/, redis/
     ├── platform/   one infra concern per folder: auth, mail, queue, webhooks, health, internal, seeds
-    ├── user/       features the mobile/web app calls (create when the first one lands)
+    ├── user/       features the mobile/web app calls: account
     ├── admin/      admin panel features (create when the first one lands)
     └── _template/todo/   copy-me example, no real product logic
 ```
@@ -35,6 +35,7 @@ Feature folder: `<feature>.module.ts`, `.controller.ts`, `.service.ts`, `.reposi
 - **Logging**: log errors with `describeError()` from `shared/error-tracking/`, never `err.message` or `err.stack`. Never put user input or a token in an error message.
 - **Redis and queues**: register queues with `registerQueue()`, not `BullModule.registerQueue()`. Wrap a new Redis client in `logErrorsOf()`. Otherwise a login error prints the password.
 - **Auth**: every route needs a JWT unless it has `@Public()`. Use `@Roles(UserRole.ADMIN)` for admin routes. Use `@ApiKeyAuth()` for server-to-server routes.
+- **Account deletion**: every table with user data references `users.id` with `onDelete: 'cascade'`. Data outside the database (files, other services) must be deleted in `user/account` too.
 - **Domains stay apart**: a feature never imports another feature's service, repository or tables. Share through `shared/` or an injection token.
 - **Vendors behind a service**: SDK types never leave their `platform/<concern>/` folder.
 - **Env vars**: add new ones to `shared/common/config/env.schema.ts` and `.env.example` in the same change.

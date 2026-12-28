@@ -19,7 +19,9 @@ locals {
   )
 
   # Env var → secret name (under "<name>/"). Minimal set for this boilerplate;
-  # add optional ones (ZEPTOMAIL_*, API_KEY, SENTRY_DSN, ...) here the same way.
+  # add optional ones (ZEPTOMAIL_*, API_KEY, SENTRY_DSN,
+  # APPLE_PRIVATE_KEY, ...) here the same way. APPLE_PRIVATE_KEY only works together
+  # with APPLE_TEAM_ID and APPLE_KEY_ID in runtime_env: all three or the API does not start.
   runtime_secrets = {
     DATABASE_URL           = "database-url"
     REDIS_URL              = "redis-url"

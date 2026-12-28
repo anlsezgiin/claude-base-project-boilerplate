@@ -115,6 +115,7 @@ apps/
 │       └── modules/
 │           ├── shared/     common (config, errors, guards, decorators), database, redis
 │           ├── platform/   auth, mail, queue, webhooks, health, internal, seeds
+│           ├── user/       features the apps call: account
 │           └── _template/todo/   copy this to start a new feature
 ├── mobile/                 Expo app (created in the first mobile task)
 ├── web/                    public site and web app (created in the first web task)
@@ -155,6 +156,7 @@ Paths start in `apps/api/src/modules/`.
 | Feature | What it does | Where |
 |---|---|---|
 | Auth | Email + password (register, login, email verification, forgot/reset/change password, logout), Google and Apple sign-in, JWT access + rotating refresh tokens | `platform/auth` |
+| Account | See the own account, change the name, delete the account for good. Deletion asks for the password or a new Google/Apple sign-in | `user/account` |
 | Error tracking | Optional Sentry reports for unexpected errors (5xx, failed jobs, startup, migrations). Error texts are hidden, and no user data is sent except the user ID. Off without `SENTRY_DSN` | `shared/error-tracking` |
 | Guards | Every route needs a JWT unless `@Public()`. `@Roles(UserRole.ADMIN)` for admin routes. `@ApiKeyAuth()` for server-to-server routes | `shared/common/guards` |
 | Rate limits | 100 requests/min per IP everywhere, 5/min on login, register and password routes | `../app.module.ts`, `auth/decorators` |
@@ -190,6 +192,18 @@ Clients should branch on `error.code`, never on `message`.
 
 Email codes (verify and reset) allow 5 tries per code. After 10 wrong codes or 10 code mails in one day, that email waits up to 24 hours. Auth errors use `AUTH_*` codes, for example `AUTH_INVALID_CODE` or `AUTH_WRONG_PASSWORD`.
 
+#### Account endpoints (`/api/v1/users/me`)
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/` | The own account, with `provider` and `hasPassword` |
+| PATCH | `/` | Change `firstName` and `lastName` |
+| POST | `/delete` | Delete the account for good, 5/min |
+
+To delete, the app sends `password`, or a new `idToken` from the `provider` of the account. When `provider` is `apple` it also sends a new `appleAuthorizationCode`, also together with a password, because Apple asks apps to revoke the user's tokens. Set `APPLE_TEAM_ID`, `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY` for that; without them the account is still deleted, with a warning in the log. Admins cannot delete themselves here.
+
+After 10 wrong passwords in 24 hours, changing the password and deleting with a password are blocked for that account. A password reset by email lifts the block.
+
 ### Environment variables
 
 All of them are listed with short notes in [`apps/api/.env.example`](apps/api/.env.example) and checked at boot by [`env.schema.ts`](apps/api/src/modules/shared/common/config/env.schema.ts). The API does not start with an invalid value. The file belongs in `apps/api/.env`, not in the repo root. In production `JWT_SECRET` must be a random value of 32+ characters.
@@ -217,7 +231,7 @@ Run them in the repo root. `build`, `lint`, `format` and `test` run for every ap
 
 - Commit messages follow Conventional Commits (`feat(auth): add apple login`), checked by commitlint.
 - Pre-commit: lint + format on staged files and a gitleaks secret scan. Pre-push: lint, format check and build.
-- CI (GitHub Actions): secret scan, lint, format check, build and unit tests, plus e2e tests with Postgres and Redis, on every PR.
+- CI (GitHub Actions): secret scan, lint, format check, build and unit tests, plus e2e tests with Postgres and Redis, on every PR. A PR that changes only `*.md` files skips the API e2e tests.
 - Work on a branch and merge through a PR. Migrations are generated at merge or release time, not on feature branches.
 
 ## Deploy
@@ -231,4 +245,6 @@ Deploy is **off by default**, so a fresh copy never deploys. Turn it on by setti
 - **Rate limits behind the HTTPS load balancer.** The auth limit is 5 tries per minute per IP. With `enable_lb = true`, the app may see the load balancer's IP for every user (`trust proxy` is 1 in `src/main.ts`). Then all users share one limit. Check `req.ip` on a test deploy before you turn the load balancer on. The default deploy has no load balancer and is fine.
 - **The guard is a safety net, not a sandbox.** It reads shell commands, not other languages, so a command that a Python or Node script builds can get past `.claude/hooks/guard.mjs`. A few rare zsh forms pass too, like `set -4` (a plain `*` then matches hidden files) or a `for ((...))` loop without `do`. Claude does not write these by accident. Where the guard cannot read a command, it blocks it: code piped into a shell, a variable or glob as the command name, unusual heredoc delimiters.
 - **`pnpm audit`** still shows a few low and moderate warnings in development tools (`glob` and `minimatch` under jest and the Nest CLI). They never reach production. `pnpm audit --prod` must stay clean.
+- **Unverified accounts.** When somebody signs in with Google or Apple and an account with that email was never verified, the account is taken over: password, session and names of the first person go. Data they already created stays, and their access token works until it expires (15 minutes). Deleting the old account would also hit real users who never verified. Does your product show private data right after sign-in? Then ask for a verified email first. Verifying an email with the code keeps the password that was set at sign-up, so never lead people who did not sign up themselves to that step.
+- **Apple tokens** are revoked only when Apple is the last sign-in the account used.
 - **Swagger** does not list `AUTH_PROVIDER_DISABLED` on the Google and Apple routes, or `AUTH_SOCIAL_ACCOUNT` on change-password. The API returns them as 400.

@@ -1655,7 +1655,7 @@ describe('Swagger on the real app', () => {
       process.env.SWAGGER_BASIC_AUTH_PASSWORD ?? '',
     ] as const;
 
-  it('shows only Auth routes in the mobile document', async () => {
+  it('shows only Auth and Account routes in the mobile document', async () => {
     const [user, pass] = credentials();
     const res = await http(
       'get',
@@ -1665,7 +1665,7 @@ describe('Swagger on the real app', () => {
     const paths = Object.keys((res.body as { paths: object }).paths);
     expect(paths.length).toBeGreaterThan(0);
     for (const path of paths) {
-      expect(path.startsWith('/api/v1/auth/')).toBe(true);
+      expect(path).toMatch(/^\/api\/v1\/(auth\/|users\/me(\/delete)?$)/);
     }
   });
 
@@ -1765,8 +1765,8 @@ describe('Swagger on the real app', () => {
     expect(mismatches).toEqual([]);
   });
 
-  // L31: the four code routes say an email can wait up to 24 hours; the other strict routes say a minute.
-  it('documents the 24-hour email lock in the 429 of the four code routes', async () => {
+  // L31: the code routes and change-password can lock for 24 hours; the other strict routes say a minute.
+  it('documents the 24-hour lock in the 429 of the code routes and change-password', async () => {
     const [user, pass] = credentials();
     const doc = (
       await http('get', `/${DOCS_PREFIX}/docs/openapi.json`).auth(user, pass)
@@ -1799,6 +1799,7 @@ describe('Swagger on the real app', () => {
       'register/verify-email/resend',
       'forgot-password',
       'reset-password',
+      'change-password',
     ]) {
       expect({ path, text: texts[path] }).toEqual({
         path,

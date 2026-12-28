@@ -5,13 +5,13 @@ export class UserResponseDto {
   @ApiProperty({ example: 1 })
   id: number;
 
-  @ApiProperty({ nullable: true, example: 'user@example.com' })
+  @ApiProperty({ type: String, nullable: true, example: 'user@example.com' })
   email: string | null;
 
-  @ApiProperty({ nullable: true, example: 'Jane' })
+  @ApiProperty({ type: String, nullable: true, example: 'Jane' })
   firstName: string | null;
 
-  @ApiProperty({ nullable: true, example: 'Doe' })
+  @ApiProperty({ type: String, nullable: true, example: 'Doe' })
   lastName: string | null;
 
   @ApiProperty({ enum: UserRole, enumName: 'UserRole', example: UserRole.USER })

@@ -1,17 +1,12 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import {
-  IsBoolean,
-  IsOptional,
-  IsString,
-  MaxLength,
-  MinLength,
-} from 'class-validator';
+import { IsBoolean, IsOptional, IsString, MinLength } from 'class-validator';
+import { FitsVarchar } from '../../../shared/common/decorators/fits-varchar.decorator';
 
 export class UpdateTodoDto {
-  @ApiPropertyOptional({ example: 'Buy groceries' })
+  @ApiPropertyOptional({ example: 'Buy groceries', maxLength: 255 })
   @IsString()
   @MinLength(1)
-  @MaxLength(255)
+  @FitsVarchar(255)
   @IsOptional()
   title?: string;
 

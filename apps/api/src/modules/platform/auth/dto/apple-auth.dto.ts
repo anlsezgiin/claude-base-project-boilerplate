@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { FitsVarchar } from '../../../shared/common/decorators/fits-varchar.decorator';
 
 export class AppleAuthDto {
   @ApiProperty({
@@ -16,7 +17,7 @@ export class AppleAuthDto {
     maxLength: 100,
   })
   @IsString()
-  @MaxLength(100)
+  @FitsVarchar(100)
   @IsOptional()
   firstName?: string;
 
@@ -26,7 +27,7 @@ export class AppleAuthDto {
     maxLength: 100,
   })
   @IsString()
-  @MaxLength(100)
+  @FitsVarchar(100)
   @IsOptional()
   lastName?: string;
 }

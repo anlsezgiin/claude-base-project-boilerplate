@@ -15,13 +15,14 @@ export class MailQueueService {
   ) {}
 
   async enqueue(job: MailJob): Promise<void> {
-    await this.queue.add(
-      job.template,
-      job,
-      buildJobOptions({
+    await this.queue.add(job.template, job, {
+      ...buildJobOptions({
         attempts: this.config.get<number>('QUEUE_DEFAULT_ATTEMPTS') ?? 3,
         backoffMs: this.config.get<number>('QUEUE_DEFAULT_BACKOFF_MS') ?? 1000,
       }),
-    );
+      // A job holds an address and a code, so it goes once it is sent or has no tries left.
+      removeOnComplete: true,
+      removeOnFail: true,
+    });
   }
 }
