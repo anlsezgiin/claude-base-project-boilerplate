@@ -1,139 +1,39 @@
-# Product Boilerplate
+# Product Boilerplate for Claude Code
 
-One repo to build and launch a whole product with Claude Code: API, mobile app, web, admin panel, design, marketing and store pages. A PM session runs a team of role agents (see [Working with Claude Code](#working-with-claude-code)).
+A starting repo for building and launching a whole product with a team of Claude agents: idea, design, API, mobile app, web, admin panel, marketing, store pages and support.
 
-The API is ready to use. It ships auth, roles, mail, queues, webhooks, health checks and Swagger. The mobile, web and admin folders start empty, and the agents create those apps in the first task.
+You talk to one session, the **PM**. It plans the work, runs 14 role agents, has the code tested and reports back. You decide, commit and publish.
 
-**API stack:** NestJS 12 · TypeScript 6 · Drizzle ORM + PostgreSQL · Redis · BullMQ · Zod · Pino · Swagger · Node 26 · pnpm
+**What is in it:**
 
-## Quick start
-
-Needs Node 26.12.1 or newer (`nvm use` picks the version in `.nvmrc`; older 26.x has known security bugs, fixed in the 26.12.1 security release), pnpm (`npm install -g pnpm`; it switches to the version in `package.json` by itself) and Docker.
-
-```bash
-pnpm install
-cp apps/api/.env.example apps/api/.env   # then fill in your values
-docker compose up -d                     # local PostgreSQL + Redis
-pnpm db:push                             # create the tables in the local DB
-pnpm start:dev                           # http://localhost:3000
-```
-
-Swagger: http://localhost:3000/api/v1/docs (mobile view: `/api/v1/mobile/docs`).
-
-## What is inside the API
-
-Paths start in `apps/api/src/modules/`.
-
-| Feature | What it does | Where |
-|---|---|---|
-| Auth | Email + password (register, login, email verification, forgot/reset/change password, logout), Google and Apple sign-in, JWT access + rotating refresh tokens | `platform/auth` |
-| Error tracking | Optional Sentry reports for unexpected errors (5xx, failed jobs, startup, migrations). Error texts are hidden, and no user data is sent except the user ID. Off without `SENTRY_DSN` | `shared/error-tracking` |
-| Guards | Every route needs a JWT unless `@Public()`. `@Roles(UserRole.ADMIN)` for admin routes. `@ApiKeyAuth()` for server-to-server routes | `shared/common/guards` |
-| Rate limits | 100 requests/min per IP everywhere, 5/min on login, register and password routes | `../app.module.ts`, `auth/decorators` |
-| Mail | Queued emails (ZeptoMail) with HTML templates. Skipped with a warning until configured | `platform/mail` |
-| Webhooks | Signed (HMAC) outgoing webhooks with retries. Import `WebhookDeliveryModule` in the feature that needs it | `platform/webhooks` |
-| Queue | BullMQ on Redis, shared by mail and webhooks | `platform/queue` |
-| First admin | Creates an admin on startup from `FIRST_ADMIN_EMAIL` / `FIRST_ADMIN_PASSWORD` | `platform/seeds` |
-| Health | `GET /health` (alive), `GET /health/ready` (DB + Redis) | `platform/health` |
-| Errors | One error format with stable codes, one file per enum | `shared/common/errors` |
-| Example | Full CRUD feature to copy from | `_template/todo` |
-
-### Response format
-
-Every `/api/v1` response uses one envelope. The HTTP status is the truth; `success` repeats it.
-
-```jsonc
-{ "success": true, "data": { }, "meta": { } }                                  // 2xx (a 204 has no body)
-{ "success": false, "error": { "code": "AUTH_INVALID_CREDENTIALS", "message": "...", "details": [] } }
-```
-
-Clients should branch on `error.code`, never on `message`.
-
-### Auth endpoints (`/api/v1/auth`)
-
-| Method | Path | Access |
-|---|---|---|
-| POST | `register`, `login`, `google`, `apple` | Public, 5/min |
-| POST | `register/verify-email`, `register/verify-email/resend` | Public, 5/min |
-| POST | `forgot-password`, `reset-password` | Public, 5/min |
-| POST | `refresh` | Public |
-| PATCH | `change-password` | Logged in, 5/min |
-| POST | `logout` | Logged in |
-
-Email codes (verify and reset) allow 5 tries per code. After 10 wrong codes or 10 code mails in one day, that email waits up to 24 hours. Auth errors use `AUTH_*` codes, for example `AUTH_INVALID_CODE` or `AUTH_WRONG_PASSWORD`.
-
-## Project structure
-
-```
-apps/
-├── api/                    NestJS API (its own Dockerfile, tests and .env.example)
-│   └── src/
-│       ├── main.ts         bootstrap: helmet, CORS, validation, Swagger
-│       ├── app.module.ts   modules + global guards
-│       ├── swagger/        Swagger setup
-│       └── modules/
-│           ├── shared/     common (config, errors, guards, decorators), database, redis
-│           ├── platform/   auth, mail, queue, webhooks, health, internal, seeds
-│           └── _template/todo/   copy this to start a new feature
-├── mobile/                 Expo app (created in the first mobile task)
-├── web/                    public site and web app (created in the first web task)
-└── admin/                  admin panel (created in the first admin task)
-design/                     design direction (DESIGN.md) and images
-marketing/                  brand, campaigns, posts, images
-store/                      store texts, screenshots, release files
-product/                    product brief, feature specs, research, metrics, legal drafts, support
-infra/                      Terraform for GCP (infra/gcp) or AWS (infra/aws), see infra/README.md
-test/                       tests for the repo itself: guard hook, deploy workflow, version pins
-.claude/                    Claude Code setup (see below)
-```
-
-**New API feature** (paths in `apps/api/`): copy `src/modules/_template/todo` into `src/modules/user/<name>` or `admin/<name>`, rename it, add its table in `src/modules/shared/database/schema/`, and import the module in `app.module.ts`. Code rules: [`.claude/rules/nestjs.md`](.claude/rules/nestjs.md).
-
-## Environment variables
-
-All of them are listed with short notes in [`apps/api/.env.example`](apps/api/.env.example) and checked at boot by [`env.schema.ts`](apps/api/src/modules/shared/common/config/env.schema.ts). The API does not start with an invalid value. The file belongs in `apps/api/.env`, not in the repo root. In production `JWT_SECRET` must be a random value of 32+ characters.
-
-## Scripts
-
-Run them in the repo root. `build`, `lint`, `format` and `test` run for every app. For one app, add a filter: `pnpm --filter api test`.
-
-| Command | What it does |
+| Part | State |
 |---|---|
-| `pnpm start:dev` | API dev server with watch |
-| `pnpm build` | Build every app |
-| `pnpm --filter api start:prod` | Run the API build |
-| `pnpm lint` / `pnpm lint:check` | Oxlint (fix / check) + project rules ([`check-rules.mjs`](apps/api/scripts/check-rules.mjs)) |
-| `pnpm format` / `pnpm format:check` | Oxfmt |
-| `pnpm test` / `pnpm test:e2e` | Jest unit / repo tests + e2e (needs `docker compose up -d --wait db-e2e redis-e2e`) |
-| `pnpm test:repo` / `pnpm --filter api test:cov` | Repo tests only / API coverage |
-| `pnpm db:generate` / `db:migrate` / `db:push` / `db:studio` | Drizzle migrations and tools |
+| Agent team | Ready: 14 roles, slash commands, code rules, and a guard that blocks commits, deploys and secret files |
+| API (`apps/api`) | Ready: NestJS 12 with auth, roles, mail, queues, webhooks, health checks and Swagger |
+| Mobile (Expo), web, admin | Empty folders. The agents create these apps in the first task |
+| Design, marketing, store, product | Folders and templates that the agents fill |
+| Infra (`infra`) | Terraform for GCP or AWS. Deploy is off by default |
 
-**e2e on other ports:** set `E2E_PG_PORT` and `E2E_REDIS_PORT` for Docker, and `E2E_PG_URL` and `E2E_REDIS_URL` for the tests.
+## Start a new project
 
-**Project rules** (`pnpm lint:check`): one class per `*.dto.ts`, one enum per file in an `enums/` folder, no `any`, no `as unknown as`, no `as never`, no `Promise<any|unknown>`, no database access in a `*.service.ts`.
+1. Make your own **private** repo from this one: "Use this template" on GitHub if the button is there, or clone it and push it to a new repo. Do not fork it: a fork of a public repo stays public.
+2. Install [Claude Code](https://code.claude.com/docs), Node, pnpm and Docker (versions in [Run the API](#run-the-api)), then run `pnpm install`.
+3. Run `claude` in the repo and pick Opus for the PM session.
+4. Run `/project-setup`. It asks for the name, the idea, the parts to build and the language of the MD files.
+5. Say what you want to build, also when it is only a rough idea.
 
-## Git and CI
-
-- Commit messages follow Conventional Commits (`feat(auth): add apple login`), checked by commitlint.
-- Pre-commit: lint + format on staged files and a gitleaks secret scan. Pre-push: lint, format check and build.
-- CI (GitHub Actions): secret scan, lint, format check, build and unit tests, plus e2e tests with Postgres and Redis, on every PR.
-- Work on a branch and merge through a PR. Migrations are generated at merge or release time, not on feature branches.
-
-## Deploy
-
-Terraform builds the infra on GCP (Cloud Run) or AWS (ECS Fargate). A manual GitHub **Deploy** workflow ships new versions.
-
-Deploy is **off by default**, so a fresh copy never deploys. Turn it on by setting the repository variable `DEPLOY_TARGET` to `gcp` or `aws`. Steps: [`infra/README.md`](infra/README.md).
+> [!WARNING]
+> **Made a project from this template?** The template ships empty `docs/` and `communication/` folders, so git still tracks them even though `.gitignore` lists them. Run this once in your new project and commit, or your plans and team messages can end up in git:
+>
+> ```bash
+> git rm -r --cached docs communication
+> ```
+>
+> `/project-setup` reminds you about this.
 
 ## Working with Claude Code
 
-You talk to one session, the **PM**. It plans the work, starts the role agents, checks what they did and reports back. You never carry messages between agents.
-
-```bash
-claude
-```
-
-**Start here:** in a new project, run `/project-setup` before anything else. Pick Opus as the model for the PM session. Then just say what you want: "Users should be able to delete their account" or "Plan the launch for next month".
+Just tell the PM what you want: "Users should be able to delete their account" or "Plan the launch for next month". It starts the right agents and checks their work. You never carry messages between agents.
 
 **Only a rough idea?** Say it as it is ("I want to make an English learning app") or run `/product-brief`. The PM talks it through with you like a business analyst: who it is for, which feature carries it, what comes first and what never. The result is `product/brief/PRODUCT.md`, and nothing gets designed or built before you say yes to it.
 
@@ -201,14 +101,128 @@ These are not in the repo. A missing skill is skipped without an error, so check
 
 **MD folders** (`docs/`, `tasks/`, `communication/`) stay on your machine (gitignored). `internal/INTERNAL_CHANGELOG.md` is committed and shared by the devs. `design/`, `marketing/`, `store/` and `product/` are committed. Put exports with user data only in `product/metrics/raw/` or `product/support/raw/`, which git ignores. Personal Claude settings go in `.claude/settings.local.json` (gitignored).
 
-> [!WARNING]
-> **Made a project from this template?** The template ships empty `docs/` and `communication/` folders, so git still tracks them even though `.gitignore` lists them. Run this once in your new project and commit, or your plans and team messages can end up in git:
->
-> ```bash
-> git rm -r --cached docs communication
-> ```
->
-> `/project-setup` reminds you about this.
+## Project structure
+
+```
+apps/
+├── api/                    NestJS API (its own Dockerfile, tests and .env.example)
+│   └── src/
+│       ├── main.ts         bootstrap: helmet, CORS, validation, Swagger
+│       ├── app.module.ts   modules + global guards
+│       ├── swagger/        Swagger setup
+│       └── modules/
+│           ├── shared/     common (config, errors, guards, decorators), database, redis
+│           ├── platform/   auth, mail, queue, webhooks, health, internal, seeds
+│           └── _template/todo/   copy this to start a new feature
+├── mobile/                 Expo app (created in the first mobile task)
+├── web/                    public site and web app (created in the first web task)
+└── admin/                  admin panel (created in the first admin task)
+design/                     design direction (DESIGN.md) and images
+marketing/                  brand, campaigns, posts, images
+store/                      store texts, screenshots, release files
+product/                    product brief, feature specs, research, metrics, legal drafts, support
+infra/                      Terraform for GCP (infra/gcp) or AWS (infra/aws), see infra/README.md
+test/                       tests for the repo itself: guard hook, deploy workflow, version pins
+.claude/                    Claude Code setup (see Files above)
+```
+
+**New API feature** (paths in `apps/api/`): copy `src/modules/_template/todo` into `src/modules/user/<name>` or `admin/<name>`, rename it, add its table in `src/modules/shared/database/schema/`, and import the module in `app.module.ts`. Code rules: [`.claude/rules/nestjs.md`](.claude/rules/nestjs.md).
+
+## The API
+
+**Stack:** NestJS 12 · TypeScript 6 · Drizzle ORM + PostgreSQL · Redis · BullMQ · Zod · Pino · Swagger · Node 26 · pnpm
+
+### Run the API
+
+Needs Node 26.12.1 or newer (`nvm use` picks the version in `.nvmrc`; older 26.x has known security bugs, fixed in the 26.12.1 security release), pnpm (`npm install -g pnpm`; it switches to the version in `package.json` by itself) and Docker.
+
+```bash
+pnpm install
+cp apps/api/.env.example apps/api/.env   # then fill in your values
+docker compose up -d                     # local PostgreSQL + Redis
+pnpm db:push                             # create the tables in the local DB
+pnpm start:dev                           # http://localhost:3000
+```
+
+Swagger: http://localhost:3000/api/v1/docs (mobile view: `/api/v1/mobile/docs`).
+
+### What is inside
+
+Paths start in `apps/api/src/modules/`.
+
+| Feature | What it does | Where |
+|---|---|---|
+| Auth | Email + password (register, login, email verification, forgot/reset/change password, logout), Google and Apple sign-in, JWT access + rotating refresh tokens | `platform/auth` |
+| Error tracking | Optional Sentry reports for unexpected errors (5xx, failed jobs, startup, migrations). Error texts are hidden, and no user data is sent except the user ID. Off without `SENTRY_DSN` | `shared/error-tracking` |
+| Guards | Every route needs a JWT unless `@Public()`. `@Roles(UserRole.ADMIN)` for admin routes. `@ApiKeyAuth()` for server-to-server routes | `shared/common/guards` |
+| Rate limits | 100 requests/min per IP everywhere, 5/min on login, register and password routes | `../app.module.ts`, `auth/decorators` |
+| Mail | Queued emails (ZeptoMail) with HTML templates. Skipped with a warning until configured | `platform/mail` |
+| Webhooks | Signed (HMAC) outgoing webhooks with retries. Import `WebhookDeliveryModule` in the feature that needs it | `platform/webhooks` |
+| Queue | BullMQ on Redis, shared by mail and webhooks | `platform/queue` |
+| First admin | Creates an admin on startup from `FIRST_ADMIN_EMAIL` / `FIRST_ADMIN_PASSWORD` | `platform/seeds` |
+| Health | `GET /health` (alive), `GET /health/ready` (DB + Redis) | `platform/health` |
+| Errors | One error format with stable codes, one file per enum | `shared/common/errors` |
+| Example | Full CRUD feature to copy from | `_template/todo` |
+
+#### Response format
+
+Every `/api/v1` response uses one envelope. The HTTP status is the truth; `success` repeats it.
+
+```jsonc
+{ "success": true, "data": { }, "meta": { } }                                  // 2xx (a 204 has no body)
+{ "success": false, "error": { "code": "AUTH_INVALID_CREDENTIALS", "message": "...", "details": [] } }
+```
+
+Clients should branch on `error.code`, never on `message`.
+
+#### Auth endpoints (`/api/v1/auth`)
+
+| Method | Path | Access |
+|---|---|---|
+| POST | `register`, `login`, `google`, `apple` | Public, 5/min |
+| POST | `register/verify-email`, `register/verify-email/resend` | Public, 5/min |
+| POST | `forgot-password`, `reset-password` | Public, 5/min |
+| POST | `refresh` | Public |
+| PATCH | `change-password` | Logged in, 5/min |
+| POST | `logout` | Logged in |
+
+Email codes (verify and reset) allow 5 tries per code. After 10 wrong codes or 10 code mails in one day, that email waits up to 24 hours. Auth errors use `AUTH_*` codes, for example `AUTH_INVALID_CODE` or `AUTH_WRONG_PASSWORD`.
+
+### Environment variables
+
+All of them are listed with short notes in [`apps/api/.env.example`](apps/api/.env.example) and checked at boot by [`env.schema.ts`](apps/api/src/modules/shared/common/config/env.schema.ts). The API does not start with an invalid value. The file belongs in `apps/api/.env`, not in the repo root. In production `JWT_SECRET` must be a random value of 32+ characters.
+
+## Scripts
+
+Run them in the repo root. `build`, `lint`, `format` and `test` run for every app. For one app, add a filter: `pnpm --filter api test`.
+
+| Command | What it does |
+|---|---|
+| `pnpm start:dev` | API dev server with watch |
+| `pnpm build` | Build every app |
+| `pnpm --filter api start:prod` | Run the API build |
+| `pnpm lint` / `pnpm lint:check` | Oxlint (fix / check) + project rules ([`check-rules.mjs`](apps/api/scripts/check-rules.mjs)) |
+| `pnpm format` / `pnpm format:check` | Oxfmt |
+| `pnpm test` / `pnpm test:e2e` | Jest unit / repo tests + e2e (needs `docker compose up -d --wait db-e2e redis-e2e`) |
+| `pnpm test:repo` / `pnpm --filter api test:cov` | Repo tests only / API coverage |
+| `pnpm db:generate` / `db:migrate` / `db:push` / `db:studio` | Drizzle migrations and tools |
+
+**e2e on other ports:** set `E2E_PG_PORT` and `E2E_REDIS_PORT` for Docker, and `E2E_PG_URL` and `E2E_REDIS_URL` for the tests.
+
+**Project rules** (`pnpm lint:check`): one class per `*.dto.ts`, one enum per file in an `enums/` folder, no `any`, no `as unknown as`, no `as never`, no `Promise<any|unknown>`, no database access in a `*.service.ts`.
+
+## Git and CI
+
+- Commit messages follow Conventional Commits (`feat(auth): add apple login`), checked by commitlint.
+- Pre-commit: lint + format on staged files and a gitleaks secret scan. Pre-push: lint, format check and build.
+- CI (GitHub Actions): secret scan, lint, format check, build and unit tests, plus e2e tests with Postgres and Redis, on every PR.
+- Work on a branch and merge through a PR. Migrations are generated at merge or release time, not on feature branches.
+
+## Deploy
+
+Terraform builds the infra on GCP (Cloud Run) or AWS (ECS Fargate). A manual GitHub **Deploy** workflow ships new versions.
+
+Deploy is **off by default**, so a fresh copy never deploys. Turn it on by setting the repository variable `DEPLOY_TARGET` to `gcp` or `aws`. Steps: [`infra/README.md`](infra/README.md).
 
 ## Known limits
 
