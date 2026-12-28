@@ -88,7 +88,7 @@ export function hideUrlValues(url: string): string {
   return path.length < url.length ? `${safePath}?${HIDDEN}` : safePath;
 }
 
-/** ZeptoMail rejects with a plain `{ error: { code, message, details } }`. */
+/** The body of a ZeptoMail error is a plain `{ error: { code, message, details } }`. */
 function codeOfObject(thrown: unknown): string | undefined {
   const body = thrown as { code?: unknown; error?: { code?: unknown } } | null;
   return [body?.code, body?.error?.code].find(

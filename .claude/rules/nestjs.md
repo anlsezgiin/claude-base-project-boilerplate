@@ -32,6 +32,8 @@ Feature folder: `<feature>.module.ts`, `.controller.ts`, `.service.ts`, `.reposi
 - **Responses**: controllers return the plain object or DTO. The interceptor wraps it as `{ success: true, data, meta? }`. Never build the envelope yourself.
 - **Errors**: throw `DomainException(<code>)` with a code from `shared/common/errors/`, or a Nest `HttpException`. Never `throw new Error()` in request code. 400 = bad input, 422 = valid input that breaks a business rule.
 - **Error tracking**: 5xx errors and finally failed jobs are reported by themselves. A new queue processor calls `reportFailedJob` in `onFailed`. Pass only fixed names and IDs, never input or a message.
+- **Logging**: log errors with `describeError()` from `shared/error-tracking/`, never `err.message` or `err.stack`. Never put user input or a token in an error message.
+- **Redis and queues**: register queues with `registerQueue()`, not `BullModule.registerQueue()`. Wrap a new Redis client in `logErrorsOf()`. Otherwise a login error prints the password.
 - **Auth**: every route needs a JWT unless it has `@Public()`. Use `@Roles(UserRole.ADMIN)` for admin routes. Use `@ApiKeyAuth()` for server-to-server routes.
 - **Domains stay apart**: a feature never imports another feature's service, repository or tables. Share through `shared/` or an injection token.
 - **Vendors behind a service**: SDK types never leave their `platform/<concern>/` folder.

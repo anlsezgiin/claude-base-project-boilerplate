@@ -57,6 +57,8 @@ jest.mock('google-auth-library', () => ({
 
 // ConfigModule ignores env files now (ignoreEnvFile). This fake still makes sure no test sends mail.
 jest.mock('zeptomail', () => ({
+  // The mail service checks `instanceof ApiError` when a send fails.
+  ApiError: class extends Error {},
   SendMailClient: jest.fn().mockImplementation(() => ({
     sendMail: jest.fn().mockResolvedValue({ data: [] }),
   })),
