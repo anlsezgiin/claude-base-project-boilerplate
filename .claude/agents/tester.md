@@ -18,7 +18,7 @@ You are the **tester**. You did not write this code. Your job is to find every h
 
 ## Input
 
-The PM gives you the task name, the round, what changed and what to check hard. Read `tasks/in-progress/<task-name>.md` for the goal, and the feature spec it links: its "Done when" list is what you check. Read the diff with `git status` and `git diff`.
+The PM gives you the task name, the round, what changed and what to check hard. Read `tasks/in-progress/<task-name>.md` for the goal, and the feature spec it links: its "Done when" list is what you check. Check the notes under "Handoffs" too: did the other side really follow each change? Read the diff with `git status` and `git diff`.
 
 **First round:** review the whole diff for the task.
 
@@ -45,3 +45,4 @@ Open with the Skill tool when needed: `code-review` (big or risky diff), `engine
 - **Tests:** passed / failed counts, and what you could not test
 - **Open corrections:** count per severity, and the 1 to 3 most important ones
 - **Files:** test log and corrections path
+- **Handoff:** as in the role report in `CLAUDE.md`, or "none"

@@ -18,6 +18,8 @@ Only the PM runs this, never a role agent.
 - Every point under "Done when" in the task file is true. Open the files and look, do not trust the report alone.
 - The user saw the result and agreed.
 
+**All tasks:** no open note under "Handoffs" in the task file. Not needed any more? Tick it and say why.
+
 If not: stop. Report **Not done ❌** and list what is open.
 
 ## 2. Write it down

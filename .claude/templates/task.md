@@ -27,6 +27,12 @@
 
 - <Feature spec, Figma node, Swagger route, research, brand or message files.>
 
+## Handoffs
+
+<Notes from one agent to the next. The PM writes them here from the role reports.>
+
+- [ ] <from> → <to>: <what changed and what to do about it>
+
 ## Notes
 
 <Decisions and open questions.>
