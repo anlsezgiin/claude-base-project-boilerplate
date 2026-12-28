@@ -7,6 +7,7 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
+import { FitsVarchar } from '../../../shared/common/decorators/fits-varchar.decorator';
 
 export class RegisterDto {
   @ApiProperty({ example: 'user@example.com', maxLength: 255 })
@@ -14,7 +15,7 @@ export class RegisterDto {
     typeof value === 'string' ? value.trim().toLowerCase() : value,
   )
   @IsEmail()
-  @MaxLength(255)
+  @FitsVarchar(255)
   email: string;
 
   @ApiProperty({ example: 'password123', minLength: 6, maxLength: 72 })
@@ -28,7 +29,7 @@ export class RegisterDto {
     typeof value === 'string' ? value.trim() : value,
   )
   @IsString()
-  @MaxLength(100)
+  @FitsVarchar(100)
   @IsOptional()
   firstName?: string;
 
@@ -37,7 +38,7 @@ export class RegisterDto {
     typeof value === 'string' ? value.trim() : value,
   )
   @IsString()
-  @MaxLength(100)
+  @FitsVarchar(100)
   @IsOptional()
   lastName?: string;
 }

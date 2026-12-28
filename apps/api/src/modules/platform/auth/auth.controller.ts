@@ -18,6 +18,7 @@ import {
 } from '@nestjs/swagger';
 import { ApiOkEnvelope } from '../../shared/common/decorators/api-common-responses.decorator';
 import { AuthService } from './auth.service';
+import { PASSWORD_LIMIT_TEXT } from './auth.constants';
 import { Public } from '../../shared/common/decorators/public.decorator';
 import { GetUser } from '../../shared/common/decorators/get-user.decorator';
 import { AuthRateLimit } from './decorators/auth-rate-limit.decorator';
@@ -60,6 +61,9 @@ export class AuthController {
     description: 'Registration successful',
   })
   @ApiConflictResponse({ description: 'Email already in use' })
+  @ApiUnauthorizedResponse({
+    description: 'A social login took over the new account at the same moment',
+  })
   register(@Body() dto: RegisterDto): Promise<AuthResponseDto> {
     return this.authService.register(dto);
   }
@@ -194,7 +198,7 @@ export class AuthController {
     return this.authService.refresh(dto.refreshToken);
   }
 
-  @AuthRateLimit()
+  @AuthRateLimit(PASSWORD_LIMIT_TEXT)
   @Patch('change-password')
   @ApiBearerAuth()
   @ApiOperation({

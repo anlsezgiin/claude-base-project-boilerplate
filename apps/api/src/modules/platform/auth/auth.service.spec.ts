@@ -89,7 +89,8 @@ describe('AuthService', () => {
     updateRefreshToken: jest.fn(),
     rotateRefreshToken: jest.fn(),
     updatePassword: jest.fn(),
-    updatePasswordById: jest.fn(),
+    replacePassword: jest.fn(),
+    updateRefreshTokenIfPassword: jest.fn(),
     markEmailVerified: jest.fn(),
     upsertOAuthUser: jest.fn(),
   };
@@ -143,6 +144,8 @@ describe('AuthService', () => {
       },
     );
     mailQueue.enqueue.mockResolvedValue(undefined);
+    userRepository.replacePassword.mockResolvedValue(true);
+    userRepository.updateRefreshTokenIfPassword.mockResolvedValue(true);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -182,10 +185,12 @@ describe('AuthService', () => {
       expect(result.accessToken).toBe('access-token');
       expect(result.refreshToken).toBe('refresh-token');
       // Only the SHA-256 of the whole refresh token is stored, never the token, never bcrypt.
-      expect(userRepository.updateRefreshToken).toHaveBeenCalledWith(
+      expect(userRepository.updateRefreshTokenIfPassword).toHaveBeenCalledWith(
         7,
+        'hash(password123)',
         sha256('refresh-token'),
       );
+      expect(userRepository.updateRefreshToken).not.toHaveBeenCalled();
       expect(hashMock).not.toHaveBeenCalledWith(
         'refresh-token',
         expect.anything(),
@@ -341,6 +346,9 @@ describe('AuthService', () => {
       });
       expect(jwtService.signAsync).not.toHaveBeenCalled();
       expect(userRepository.updateRefreshToken).not.toHaveBeenCalled();
+      expect(
+        userRepository.updateRefreshTokenIfPassword,
+      ).not.toHaveBeenCalled();
     });
 
     it('rejects an inactive user with the right password', async () => {
@@ -353,6 +361,9 @@ describe('AuthService', () => {
       ).rejects.toThrow('User is not active');
       expect(jwtService.signAsync).not.toHaveBeenCalled();
       expect(userRepository.updateRefreshToken).not.toHaveBeenCalled();
+      expect(
+        userRepository.updateRefreshTokenIfPassword,
+      ).not.toHaveBeenCalled();
     });
 
     // M2: the password is checked first, so a wrong password never shows that the account is off.
@@ -394,6 +405,9 @@ describe('AuthService', () => {
       );
       expect(jwtService.signAsync).not.toHaveBeenCalled();
       expect(userRepository.updateRefreshToken).not.toHaveBeenCalled();
+      expect(
+        userRepository.updateRefreshTokenIfPassword,
+      ).not.toHaveBeenCalled();
     });
 
     it('never lets a social-only account in, even when bcrypt says yes', async () => {
@@ -406,6 +420,22 @@ describe('AuthService', () => {
         failureOf(service.login({ email: 'user@example.com', password: '' })),
       ).resolves.toMatchObject({ code: AuthErrorCode.INVALID_CREDENTIALS });
       expect(jwtService.signAsync).not.toHaveBeenCalled();
+    });
+
+    it('starts no session when the password is gone by the time it is stored', async () => {
+      userRepository.findByEmail.mockResolvedValue(buildUser());
+      userRepository.updateRefreshTokenIfPassword.mockResolvedValue(false);
+
+      await expect(
+        failureOf(
+          service.login({ email: 'user@example.com', password: 'password123' }),
+        ),
+      ).resolves.toEqual({
+        type: 'DomainException',
+        status: 401,
+        code: AuthErrorCode.INVALID_CREDENTIALS,
+      });
+      expect(userRepository.updateRefreshToken).not.toHaveBeenCalled();
     });
   });
 
@@ -1208,8 +1238,9 @@ describe('AuthService', () => {
         'old-password',
         'stored-password-hash',
       );
-      expect(userRepository.updatePasswordById).toHaveBeenCalledWith(
+      expect(userRepository.replacePassword).toHaveBeenCalledWith(
         1,
+        'stored-password-hash',
         'hash(new-password)',
       );
     });
@@ -1221,7 +1252,7 @@ describe('AuthService', () => {
       await expect(
         failureOf(service.changePassword(1, 'wrong', 'new-password')),
       ).resolves.toEqual(WRONG_PASSWORD);
-      expect(userRepository.updatePasswordById).not.toHaveBeenCalled();
+      expect(userRepository.replacePassword).not.toHaveBeenCalled();
     });
 
     it('rejects a social-only account', async () => {
@@ -1230,7 +1261,7 @@ describe('AuthService', () => {
       await expect(
         failureOf(service.changePassword(1, 'any', 'new-password')),
       ).resolves.toEqual(SOCIAL_ACCOUNT);
-      expect(userRepository.updatePasswordById).not.toHaveBeenCalled();
+      expect(userRepository.replacePassword).not.toHaveBeenCalled();
       expect(userRepository.updateRefreshToken).not.toHaveBeenCalled();
     });
 
@@ -1262,13 +1293,14 @@ describe('AuthService', () => {
       ).rejects.toBeInstanceOf(UnauthorizedException);
     });
 
-    // Correction item: a password change must end the other sessions, like reset does.
-    it('revokes the stored refresh token after a password change', async () => {
+    // The same statement ends the other sessions; auth-refresh-rotation.spec.ts checks that.
+    it('answers AUTH_WRONG_PASSWORD when the checked hash is gone', async () => {
       userRepository.findById.mockResolvedValue(buildUser({ id: 4 }));
+      userRepository.replacePassword.mockResolvedValue(false);
 
-      await service.changePassword(4, 'old-password', 'new-password');
-
-      expect(userRepository.updateRefreshToken).toHaveBeenCalledWith(4, null);
+      await expect(
+        failureOf(service.changePassword(4, 'old-password', 'new-password')),
+      ).resolves.toEqual(WRONG_PASSWORD);
     });
   });
 

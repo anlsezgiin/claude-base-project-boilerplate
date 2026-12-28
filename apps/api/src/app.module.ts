@@ -21,6 +21,7 @@ import { MailModule } from './modules/platform/mail/mail.module';
 import { HealthModule } from './modules/platform/health/health.module';
 import { InternalModule } from './modules/platform/internal/internal.module';
 import { SeedsModule } from './modules/platform/seeds/seeds.module';
+import { AccountModule } from './modules/user/account/account.module';
 import { TodosModule } from './modules/_template/todo/todos.module';
 
 // Own Redis connection for the throttler, kept here so it can be closed on shutdown.
@@ -69,6 +70,7 @@ let throttlerRedis: Redis | undefined;
     HealthModule,
     InternalModule,
     SeedsModule,
+    AccountModule,
     TodosModule,
   ],
   providers: [

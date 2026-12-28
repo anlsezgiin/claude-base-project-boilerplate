@@ -1,3 +1,4 @@
+import { createPrivateKey } from 'node:crypto';
 import { z } from 'zod';
 
 const optionalNumber = z.coerce.number().int().positive().optional();
@@ -27,6 +28,28 @@ function isMailUrl(value: string): boolean {
     (protocol === 'http:' && LOOPBACK_HOSTS.has(hostname))
   );
 }
+
+/** Apple keys are EC P-256. The reason of a failure is dropped, so it can never quote the key. */
+function isAppleKey(value: string): boolean {
+  try {
+    const { asymmetricKeyDetails } = createPrivateKey(value);
+    return asymmetricKeyDetails?.namedCurve === 'prime256v1';
+  } catch {
+    return false;
+  }
+}
+
+const appleId = z
+  .string()
+  .trim()
+  .regex(/^(?:[A-Z\d]{10})?$/, 'must be the 10-character ID from Apple')
+  .optional();
+
+const APPLE_KEY_VARS = [
+  'APPLE_TEAM_ID',
+  'APPLE_KEY_ID',
+  'APPLE_PRIVATE_KEY',
+] as const;
 
 // Unknown keys pass through, so webhooks can read their own env vars by name.
 export const envSchema = z
@@ -63,6 +86,18 @@ export const envSchema = z
 
     GOOGLE_CLIENT_ID: z.string().optional(),
     APPLE_BUNDLE_ID: z.string().optional(),
+    // Revokes the Sign in with Apple tokens of a deleted account. All three or none; empty = unset.
+    APPLE_TEAM_ID: appleId,
+    APPLE_KEY_ID: appleId,
+    APPLE_PRIVATE_KEY: z
+      .string()
+      .trim()
+      .transform((value) => value.replaceAll('\\n', '\n'))
+      .refine((value) => value === '' || isAppleKey(value), {
+        message:
+          'must be the text of the .p8 key file from Apple, with real line breaks or \\n',
+      })
+      .optional(),
 
     // Email verification flow overrides (defaults live in auth.constants.ts).
     AUTH_EMAIL_VERIFY_SESSION_TTL_SECONDS: optionalNumber,
@@ -121,6 +156,16 @@ export const envSchema = z
         message:
           'JWT_SECRET must be a non-default value of at least 32 characters when NODE_ENV is production',
       });
+    }
+    const missing = APPLE_KEY_VARS.filter((key) => !env[key]);
+    if (missing.length < APPLE_KEY_VARS.length) {
+      for (const key of missing) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [key],
+          message: `${APPLE_KEY_VARS.join(', ')} must be set together`,
+        });
+      }
     }
     if (Boolean(env.FIRST_ADMIN_EMAIL) !== Boolean(env.FIRST_ADMIN_PASSWORD)) {
       ctx.addIssue({

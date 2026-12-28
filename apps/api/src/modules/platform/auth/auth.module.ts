@@ -4,6 +4,8 @@ import { PassportModule } from '@nestjs/passport';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
+import { ReauthService } from './reauth.service';
+import { AppleRevocationService } from './apple-revocation.service';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { MailModule } from '../mail/mail.module';
 import { RedisModule } from '../../shared/redis/redis.module';
@@ -25,7 +27,13 @@ import { UsersModule } from '../../shared/database/users.module';
     UsersModule,
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy],
-  exports: [AuthService, JwtModule, PassportModule],
+  providers: [AuthService, ReauthService, AppleRevocationService, JwtStrategy],
+  exports: [
+    AuthService,
+    ReauthService,
+    AppleRevocationService,
+    JwtModule,
+    PassportModule,
+  ],
 })
 export class AuthModule {}

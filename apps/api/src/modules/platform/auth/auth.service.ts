@@ -25,10 +25,10 @@ import {
 } from './auth.constants';
 import { UpsertOAuthUser } from '../../shared/database/types';
 import type { User } from '../../shared/database/types/user-select.type';
-import { OAuth2Client } from 'google-auth-library';
+import { OAuth2Client, type TokenPayload } from 'google-auth-library';
 import { AuthProvider } from '../../shared/database/schema/enums/auth-provider.enum';
 import { UserRole } from '../../shared/database/schema/enums/user-role.enum';
-import appleSignin from 'apple-signin-auth';
+import appleSignin, { type AppleIdTokenType } from 'apple-signin-auth';
 import type { EmailVerifySession } from './interfaces/auth-session.types';
 import type { JwtPayload } from './interfaces/jwt-payload.interface';
 
@@ -104,7 +104,7 @@ export class AuthService {
       isActive: true,
     });
     if (!user) throw new InternalServerErrorException('Failed to create user');
-    return this.issueAuthResponse(user);
+    return this.issueAuthResponse(user, hashedPassword);
   }
 
   async login(dto: LoginInput): Promise<AuthResponse> {
@@ -119,10 +119,11 @@ export class AuthService {
     if (!isPasswordValid)
       throw new DomainException(AuthErrorCode.INVALID_CREDENTIALS);
     // The active check is in issueAuthResponse, after the password, so a wrong password never shows the status.
-    return this.issueAuthResponse(user);
+    return this.issueAuthResponse(user, user.password);
   }
 
-  async googleLogin(idToken: string): Promise<AuthResponse> {
+  /** Checks signature, audience and expiry. The caller checks the claims it needs. */
+  async verifyGoogleToken(idToken: string): Promise<TokenPayload | undefined> {
     const clientId = this.configService.get<string>('GOOGLE_CLIENT_ID');
     if (!clientId) throw new DomainException(AuthErrorCode.PROVIDER_DISABLED);
     if (!this.googleClient) this.googleClient = new OAuth2Client(clientId);
@@ -132,7 +133,11 @@ export class AuthService {
       .catch(() => {
         throw new UnauthorizedException('Invalid Token');
       });
-    const payload = ticket.getPayload();
+    return ticket.getPayload();
+  }
+
+  async googleLogin(idToken: string): Promise<AuthResponse> {
+    const payload = await this.verifyGoogleToken(idToken);
     // Accounts are linked by email, so only a verified email is trusted.
     if (!payload?.email || payload.email_verified !== true)
       throw new UnauthorizedException('Invalid Token');
@@ -148,18 +153,23 @@ export class AuthService {
     });
   }
 
+  /** Checks signature, audience and expiry. The caller checks the claims it needs. */
+  async verifyAppleToken(idToken: string): Promise<AppleIdTokenType> {
+    const bundleId = this.configService.get<string>('APPLE_BUNDLE_ID');
+    if (!bundleId) throw new DomainException(AuthErrorCode.PROVIDER_DISABLED);
+    return appleSignin
+      .verifyIdToken(idToken, { audience: bundleId, ignoreExpiration: false })
+      .catch(() => {
+        throw new UnauthorizedException('Invalid Token');
+      });
+  }
+
   async appleLogin(
     idToken: string,
     firstName?: string,
     lastName?: string,
   ): Promise<AuthResponse> {
-    const bundleId = this.configService.get<string>('APPLE_BUNDLE_ID');
-    if (!bundleId) throw new DomainException(AuthErrorCode.PROVIDER_DISABLED);
-    const payload = await appleSignin
-      .verifyIdToken(idToken, { audience: bundleId, ignoreExpiration: false })
-      .catch(() => {
-        throw new UnauthorizedException('Invalid Token');
-      });
+    const payload = await this.verifyAppleToken(idToken);
     // Apple sends `email_verified` as a string or a boolean.
     if (!payload?.email || String(payload.email_verified) !== 'true')
       throw new UnauthorizedException('Invalid Token');
@@ -238,6 +248,14 @@ export class AuthService {
     await this.userRepository.updateRefreshToken(user.id, null);
     await this.redisService.del(AUTH_REDIS_KEYS.attempts(key));
     await this.redisService.del(AUTH_REDIS_KEYS.codeFailures(email));
+    await this.redisService.del(AUTH_REDIS_KEYS.passwordFailures(user.id));
+  }
+
+  /** For a deleted account. The limits per email stay, or registering again would reset them. */
+  async discardResetCode(rawEmail: string): Promise<void> {
+    const key = this.getResetPasswordKey(this.normalizeEmail(rawEmail));
+    await this.redisService.del(key);
+    await this.redisService.del(AUTH_REDIS_KEYS.attempts(key));
   }
 
   async refresh(refreshToken: string): Promise<RefreshResponse> {
@@ -355,20 +373,33 @@ export class AuthService {
   ): Promise<void> {
     const user = await this.userRepository.findById(userId);
     if (!user) throw new UnauthorizedException('User not found');
-    if (!user.password) throw new DomainException(AuthErrorCode.SOCIAL_ACCOUNT);
-    const isPasswordValid = await bcrypt.compare(
-      currentPassword,
-      user.password,
-    );
-    if (!isPasswordValid)
-      throw new DomainException(AuthErrorCode.WRONG_PASSWORD);
+    const checkedPassword = await this.assertPassword(user, currentPassword);
     const hashedPassword = await bcrypt.hash(
       newPassword,
       AUTH_CONSTANTS.BCRYPT_SALT_ROUNDS,
     );
-    await this.userRepository.updatePasswordById(userId, hashedPassword);
-    // A new password ends every session, like a reset does.
-    await this.userRepository.updateRefreshToken(userId, null);
+    // A social login can remove the password in the meantime, and then it must not come back.
+    const changed = await this.userRepository.replacePassword(
+      userId,
+      checkedPassword,
+      hashedPassword,
+    );
+    if (!changed) throw new DomainException(AuthErrorCode.WRONG_PASSWORD);
+  }
+
+  /** Returns the checked hash. The counter goes up before the compare, so parallel guesses cannot pass the limit. */
+  async assertPassword(user: User, password: string): Promise<string> {
+    if (!user.password) throw new DomainException(AuthErrorCode.SOCIAL_ACCOUNT);
+    const key = AUTH_REDIS_KEYS.passwordFailures(user.id);
+    await this.assertRateLimit(
+      key,
+      AUTH_CONSTANTS.PASSWORD_FAILURE_LIMIT,
+      AUTH_CONSTANTS.PASSWORD_FAILURE_WINDOW_SECONDS,
+    );
+    if (!(await bcrypt.compare(password, user.password)))
+      throw new DomainException(AuthErrorCode.WRONG_PASSWORD);
+    await this.redisService.del(key);
+    return user.password;
   }
 
   async logout(userId: number): Promise<void> {
@@ -377,10 +408,24 @@ export class AuthService {
 
   // --- Internal helpers --------------------------------------------------
 
-  private async issueAuthResponse(user: User): Promise<AuthResponse> {
+  /** With `checkedPassword` the session only starts while that hash is still stored. */
+  private async issueAuthResponse(
+    user: User,
+    checkedPassword?: string,
+  ): Promise<AuthResponse> {
     if (!user.isActive) throw new UnauthorizedException('User is not active');
     const tokens = await this.generateTokens(user.id, user.email);
-    await this.updateRefreshToken(user.id, tokens.refreshToken);
+    if (checkedPassword === undefined) {
+      await this.updateRefreshToken(user.id, tokens.refreshToken);
+    } else {
+      // A social login or a password reset can remove the password during the compare.
+      const stored = await this.userRepository.updateRefreshTokenIfPassword(
+        user.id,
+        checkedPassword,
+        this.hashToken(tokens.refreshToken),
+      );
+      if (!stored) throw new DomainException(AuthErrorCode.INVALID_CREDENTIALS);
+    }
     return {
       accessToken: tokens.accessToken,
       refreshToken: tokens.refreshToken,

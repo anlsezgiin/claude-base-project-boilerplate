@@ -35,6 +35,23 @@ export class UserRepository {
     return row;
   }
 
+  async updateNames(
+    id: number,
+    names: Pick<Partial<User>, 'firstName' | 'lastName'>,
+  ): Promise<User | undefined> {
+    const [row] = await this.db
+      .update(users)
+      .set(names)
+      .where(eq(users.id, id))
+      .returning();
+    return row;
+  }
+
+  /** Rows of other tables go with it through `onDelete: 'cascade'`. */
+  async deleteById(id: number): Promise<void> {
+    await this.db.delete(users).where(eq(users.id, id));
+  }
+
   async markEmailVerified(id: number): Promise<void> {
     await this.db
       .update(users)
@@ -42,11 +59,18 @@ export class UserRepository {
       .where(eq(users.id, id));
   }
 
-  async updatePasswordById(id: number, passwordHash: string): Promise<void> {
-    await this.db
+  /** Changes the password only while the checked hash is still stored, and ends every session. */
+  async replacePassword(
+    id: number,
+    currentHash: string,
+    nextHash: string,
+  ): Promise<boolean> {
+    const rows = await this.db
       .update(users)
-      .set({ password: passwordHash })
-      .where(eq(users.id, id));
+      .set({ password: nextHash, refreshToken: null })
+      .where(and(eq(users.id, id), eq(users.password, currentHash)))
+      .returning({ id: users.id });
+    return rows.length > 0;
   }
 
   async create(data: NewUser): Promise<User | undefined> {
@@ -55,11 +79,13 @@ export class UserRepository {
   }
 
   async upsertOAuthUser(data: UpsertOAuthUser): Promise<User> {
-    // An unverified row may hold a password set by someone else, so it goes. One statement, so no race.
+    // Someone else may have made an unverified row, so nothing of it stays. One statement, so no race.
     const keepIfVerified = (column: AnyColumn) =>
       sql`case when ${users.emailVerified} then ${column} else null end`;
+    const sent = (column: AnyColumn) =>
+      sql`nullif(excluded.${sql.identifier(column.name)}, '')`;
     // A matching email links the existing account to this provider.
-    // Names and picture update only if sent; Apple sends names only on the first sign-in.
+    // The user can change the names, so a stored name wins. A sent picture replaces the old one.
     const [user] = await this.db
       .insert(users)
       .values(data)
@@ -71,9 +97,9 @@ export class UserRepository {
           emailVerified: true,
           password: keepIfVerified(users.password),
           refreshToken: keepIfVerified(users.refreshToken),
-          ...(data.picture && { picture: data.picture }),
-          ...(data.firstName && { firstName: data.firstName }),
-          ...(data.lastName && { lastName: data.lastName }),
+          picture: sql`coalesce(${sent(users.picture)}, ${keepIfVerified(users.picture)})`,
+          firstName: sql`coalesce(${keepIfVerified(users.firstName)}, ${sent(users.firstName)})`,
+          lastName: sql`coalesce(${keepIfVerified(users.lastName)}, ${sent(users.lastName)})`,
         },
       })
       .returning();
@@ -100,6 +126,20 @@ export class UserRepository {
     refreshToken: string | null,
   ): Promise<void> {
     await this.db.update(users).set({ refreshToken }).where(eq(users.id, id));
+  }
+
+  /** Stores the refresh token hash only while the password hash is still the checked one. */
+  async updateRefreshTokenIfPassword(
+    id: number,
+    passwordHash: string,
+    refreshToken: string,
+  ): Promise<boolean> {
+    const rows = await this.db
+      .update(users)
+      .set({ refreshToken })
+      .where(and(eq(users.id, id), eq(users.password, passwordHash)))
+      .returning({ id: users.id });
+    return rows.length > 0;
   }
 
   async updatePassword(email: string, passwordHash: string): Promise<void> {

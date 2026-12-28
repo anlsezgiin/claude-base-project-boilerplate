@@ -24,7 +24,9 @@ locals {
   # the MINIMAL required set for this boilerplate (see .env.example) — add
   # more of the app's optional/feature-flagged vars here the same way as you
   # adopt them (ZEPTOMAIL_*, GOOGLE_CLIENT_ID, API_KEY, FIRST_ADMIN_*,
-  # SENTRY_DSN, ...).
+  # SENTRY_DSN, APPLE_PRIVATE_KEY, ...). APPLE_PRIVATE_KEY only works together
+  # with APPLE_TEAM_ID and APPLE_KEY_ID in runtime_env: all three or the API
+  # does not start.
   runtime_secret_env = {
     DATABASE_URL           = { secret = "app-database-url" }
     REDIS_URL              = { secret = "app-redis-url" }

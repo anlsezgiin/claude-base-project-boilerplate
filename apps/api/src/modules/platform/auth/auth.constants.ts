@@ -7,15 +7,26 @@ export const AUTH_CONSTANTS = {
   // Wrong email codes (reset and verify) per email per day. New codes do not reset it, so guessing cannot go on.
   CODE_FAILURE_LIMIT: 10,
   CODE_FAILURE_WINDOW_SECONDS: 86_400,
+  // Wrong passwords per user per day in change-password and account deletion, for a stolen access token.
+  PASSWORD_FAILURE_LIMIT: 10,
+  PASSWORD_FAILURE_WINDOW_SECONDS: 86_400,
   // Reset and verify mails per email per day, so nobody can flood an inbox.
   CODE_MAILS_PER_DAY: 10,
   CODE_MAIL_WINDOW_SECONDS: 86_400,
+  // An ID token only proves the user again when it comes from a sign-in just now.
+  REAUTH_TOKEN_MAX_AGE_SECONDS: 300,
+  // The longest wait for one answer from Google or Apple during an account deletion.
+  PROVIDER_TIMEOUT_MS: 5_000,
 } as const;
 
 /** Strict per-IP limit for login, register and password routes (stops password guessing). */
 export const AUTH_THROTTLE = {
   default: { limit: 5, ttl: 60_000 },
 } as const;
+
+/** Swagger text of the 429 on routes that ask a logged-in user for the password. */
+export const PASSWORD_LIMIT_TEXT =
+  'Too many tries, wait a minute. After 10 wrong passwords in a day wait up to 24 hours or reset the password.';
 
 /** Defaults for the email verification flow. Each one can be overridden by its env key below. */
 export const AUTH_OTP_DEFAULTS = {
@@ -41,6 +52,7 @@ export const AUTH_REDIS_KEYS = {
     `limit:email_verify_otp:${email}`,
   forgotPasswordLimit: (email: string): string => `limit:forgot:${email}`,
   codeFailures: (email: string): string => `limit:code_fail:${email}`,
+  passwordFailures: (userId: number): string => `limit:password_fail:${userId}`,
   codeMailsPerDay: (email: string): string => `limit:code_mail:${email}`,
   resetPassword: (email: string): string => `reset_pass:${email}`,
 } as const;

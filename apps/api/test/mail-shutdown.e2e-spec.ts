@@ -187,3 +187,30 @@ it('two jobs with the same code send one mail', async () => {
   expect(held).toHaveLength(1);
   expect(await redis.get(first.key)).toBe('sent');
 }, 90_000);
+
+// The app's jobs remove themselves; a job stopped by a shutdown must still be sent first.
+it('SIGTERM during a failing send keeps a self-removing job until it is sent', async () => {
+  await startApp();
+  const code = randomBytes(8).toString('hex');
+  const job = await queue.add(
+    'verify-email',
+    { template: 'verify-email', to: 'victim@mail.example', code },
+    {
+      attempts: 3,
+      backoff: { type: 'fixed', delay: 200 },
+      removeOnComplete: true,
+      removeOnFail: true,
+    },
+  );
+  await until(() => held.length === 1);
+  const app = apps[0]!;
+  app.child.kill('SIGTERM');
+  await sleep(500);
+  answer(held[0]!, 502);
+  await app.done;
+  expect(await queue.getJob(job.id!)).toBeDefined();
+  await startApp();
+  await until(() => held.length === 2);
+  answer(held[1]!);
+  await until(async () => !(await queue.getJob(job.id!)));
+}, 90_000);

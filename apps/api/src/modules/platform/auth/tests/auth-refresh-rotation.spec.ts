@@ -50,9 +50,28 @@ class InMemoryUsers {
     if (row) row.password = hash;
   }
 
-  async updatePasswordById(id: number, hash: string): Promise<void> {
+  /** Same contract as the SQL: one statement, only while the old hash is stored. */
+  async replacePassword(
+    id: number,
+    current: string,
+    next: string,
+  ): Promise<boolean> {
     const row = this.rows.get(id);
-    if (row) row.password = hash;
+    if (!row || row.password !== current) return false;
+    row.password = next;
+    row.refreshToken = null;
+    return true;
+  }
+
+  async updateRefreshTokenIfPassword(
+    id: number,
+    passwordHash: string,
+    token: string,
+  ): Promise<boolean> {
+    const row = this.rows.get(id);
+    if (!row || row.password !== passwordHash) return false;
+    row.refreshToken = token;
+    return true;
   }
 
   async markEmailVerified(id: number): Promise<void> {

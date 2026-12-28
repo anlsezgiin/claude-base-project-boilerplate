@@ -10,7 +10,7 @@ import { AuthProvider } from '../modules/shared/database/schema/enums/auth-provi
 import { UserRole } from '../modules/shared/database/schema/enums/user-role.enum';
 
 // Tags shown in the mobile docs. Add user-facing tags here; admin and internal routes stay out.
-const MOBILE_TAGS: ReadonlySet<string> = new Set(['Auth']);
+const MOBILE_TAGS: ReadonlySet<string> = new Set(['Auth', 'Account']);
 
 // Enums added to the schema list, so clients can generate types from them.
 const ENUM_SCHEMAS: Record<string, Record<string, string>> = {

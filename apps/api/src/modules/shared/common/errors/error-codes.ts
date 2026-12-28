@@ -95,6 +95,12 @@ export const AUTH_ERRORS: Record<AuthErrorCode, ErrorCodeDefinition> = {
     httpStatus: HttpStatus.BAD_REQUEST,
     message: 'This sign-in method is not turned on',
   },
+  // Not a 401: the session is fine, only the fresh sign-in was not accepted.
+  [AuthErrorCode.REAUTH_FAILED]: {
+    code: AuthErrorCode.REAUTH_FAILED,
+    httpStatus: HttpStatus.BAD_REQUEST,
+    message: 'Sign in with Google or Apple again, then retry',
+  },
 };
 
 export const USER_ERRORS: Record<UserErrorCode, ErrorCodeDefinition> = {
@@ -102,5 +108,10 @@ export const USER_ERRORS: Record<UserErrorCode, ErrorCodeDefinition> = {
     code: UserErrorCode.NOT_FOUND,
     httpStatus: HttpStatus.NOT_FOUND,
     message: 'User not found',
+  },
+  [UserErrorCode.ADMIN_SELF_DELETE]: {
+    code: UserErrorCode.ADMIN_SELF_DELETE,
+    httpStatus: HttpStatus.UNPROCESSABLE_ENTITY,
+    message: 'An admin cannot delete the own account here',
   },
 };
