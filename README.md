@@ -231,7 +231,7 @@ Run them in the repo root. `build`, `lint`, `format` and `test` run for every ap
 
 - Commit messages follow Conventional Commits (`feat(auth): add apple login`), checked by commitlint.
 - Pre-commit: lint + format on staged files and a gitleaks secret scan. Pre-push: lint, format check and build.
-- CI (GitHub Actions): secret scan, lint, format check, build and unit tests, plus e2e tests with Postgres and Redis, on every PR.
+- CI (GitHub Actions): secret scan, lint, format check, build and unit tests, plus e2e tests with Postgres and Redis, on every PR. A PR that changes only `*.md` files skips the API e2e tests.
 - Work on a branch and merge through a PR. Migrations are generated at merge or release time, not on feature branches.
 
 ## Deploy
