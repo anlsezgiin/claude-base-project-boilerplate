@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// PreToolUse guard for the team rules: env and secret files, commit/push/deploy, tests by the tester only, and tester writes.
+// PreToolUse guard for the team rules: env and secret files, commit/push/deploy, tests by the tester only, and role folders.
 // Exit code 2 blocks the call; it stops mistakes and is not a sandbox.
 import {
   lstatSync,
@@ -38,7 +38,16 @@ const EXECUTORS = new Set([
   ...LAUNCHERS,
   ...PACKAGE_MANAGERS,
 ]);
-const RUNNERS = new Set(['jest', 'vitest', 'mocha', 'ava']);
+const RUNNERS = new Set([
+  'jest',
+  'vitest',
+  'mocha',
+  'ava',
+  'playwright',
+  'maestro',
+  'detox',
+  'cypress',
+]);
 const FIXERS = new Set(['oxfmt', 'oxlint']);
 const SHELLS = new Set([
   'sh',
@@ -332,6 +341,49 @@ const DEPLOY_TOOL_READS = new Set([
   'help',
   'version',
 ]);
+// Dev servers that also start without a command, with their options that take a value.
+const START_TOOLS = new Map([
+  ['expo', new Set()],
+  ['next', new Set()],
+  [
+    'vite',
+    new Set(['-c', '--config', '-m', '--mode', '--base', '-l', '--logLevel']),
+  ],
+]);
+// App and web hosting CLIs. A bare `vercel` already deploys, so only these read commands may run.
+// They must come first: in `vercel --cwd ls` the word `ls` is a folder.
+const SHIP_TOOLS = new Set([
+  'eas',
+  'eas-cli',
+  'vercel',
+  'vc',
+  'netlify',
+  'netlify-cli',
+  'ntl',
+  'wrangler',
+  'firebase',
+  'firebase-tools',
+  'fastlane',
+]);
+const SHIP_TOOL_READS =
+  /^(help|version|whoami|status|list|ls|inspect|logs|lanes|(build|submit|update|channel|branch|project|workflow):(list|view|info))$/;
+// `testflight` builds and submits in one step, the other sends project details to Expo.
+const NEVER_RUN = new Set(['testflight', 'submit-expo-feedback']);
+// The files each role agent may write with the file tools. The PM (main session) has no limit.
+const ROLE_FOLDERS = new Map([
+  ['backend', ['apps/api/', 'infra/', 'docker-compose.yml']],
+  ['mobile', ['apps/mobile/']],
+  ['web', ['apps/web/', 'apps/admin/']],
+  ['designer', ['design/']],
+  ['marketing', ['marketing/']],
+  ['release', ['store/']],
+  ['researcher', ['product/research/']],
+  ['growth', ['product/metrics/']],
+  ['legal', ['product/legal/']],
+  ['analyst', ['product/brief/', 'product/specs/']],
+  ['support', ['product/support/']],
+  ['security', []],
+]);
 // `aws-vault exec` options that take a value, before the profile name.
 const AWS_VAULT_VALUE_FLAGS = new Set([
   '-d',
@@ -386,9 +438,9 @@ const ENV_SAMPLES = [
   '.env.backup',
   '.env.old',
 ];
-// Terraform variable files, private keys and SSH keys, plus folders that hold cloud and GitHub credentials.
+// Terraform variable files, private and app signing keys, store accounts and SSH keys, plus folders that hold cloud and GitHub credentials.
 const SECRET_FILE =
-  /(\.(tfvars|tfvars\.json|pem|key)|(^|\/)id_(rsa|dsa|ecdsa|ed25519)\S*)$/i;
+  /(\.(tfvars|tfvars\.json|pem|key|p8|p12|jks|keystore|mobileprovision)|(^|\/)credentials\.json|service-account[^/]*\.json|(^|\/)id_(rsa|dsa|ecdsa|ed25519)\S*)$/i;
 // The folder itself counts too (`cp -r ~/.aws x`, `-v ~/.aws:/root/.aws`), so its files cannot be copied out.
 const SECRET_PATH =
   /(^|\/)\.(aws|ssh)(\/|:|$)|(^|\/)\.config\/(gcloud|gh)(\/|:|$)/i;
@@ -406,13 +458,17 @@ const NO_DEPLOY =
 const NO_AWS_WRITE =
   'Only read-only AWS CLI calls (describe-*, list-*, get-*, wait) are allowed. Cloud changes are for people.';
 const NO_TESTS =
-  'Only the tester session runs tests. End your turn with a tester prompt.';
+  'Only the tester and test-runner agents run tests. Ask the PM for a test round.';
 const NO_APP_START =
-  'Starting the app is a smoke test. Leave it to the tester session, or the user can run it.';
-const NO_TESTER_SUBAGENT =
-  'The tester runs in its own session. End your turn with a tester prompt.';
+  'Starting the app is a smoke test. Leave it to the tester agent, or the user can run it.';
+const NO_CODEX_BYPASS =
+  'Codex must keep its sandbox: use -s workspace-write or -s read-only.';
+const NO_ROLE_SPAWN =
+  'Only the PM (main session) starts role agents. The tester may start the test-runner.';
+const ROLE_SCOPE =
+  'This role may only write in its own folder (see CLAUDE.md, Where things live). Put the rest in your report.';
 const NO_NESTED_CLAUDE =
-  'Do not start another Claude session from here. The user runs the coder and tester sessions.';
+  'Do not start another Claude session from Bash. The PM uses the Agent tool.';
 const NO_DYNAMIC_COMMAND =
   'The command name or subcommand is a variable, $(...) or a glob, so it cannot be checked. Write it out.';
 const NO_PIPED_SHELL =
@@ -426,7 +482,7 @@ const NO_HEREDOC_DELIMITER =
 const NO_DATA_DELETE =
   'Never delete Docker volumes or data. The user can do it.';
 const TESTER_SCOPE =
-  'The tester may only write *.spec.ts, files in test/ and MDs in tasks/, also through Bash (temp files: use an absolute path like /tmp/x). Put app-code fixes in tasks/corrections/.';
+  'The tester may only write *.spec.ts(x), *.test.ts(x), files in test/, apps/*/test/ and apps/*/e2e/, and MDs in tasks/, also through Bash (temp files: use an absolute path like /tmp/x). Put app-code fixes in tasks/corrections/.';
 
 // Folders that `cd` or `pushd` moved to earlier in the command line. Tester paths are checked from each of them.
 const cdTargets = [];
@@ -437,17 +493,29 @@ const realPaths = new Map();
 // Cached paths that do not exist. Nothing below them is checked on disk.
 const missingPaths = new Set();
 const secretPaths = new Map();
-const MAX_CD_TARGETS = 50;
+const MAX_CD_TARGETS = 200;
 const MAX_PATH_CHECKS = 20_000;
 // Time since the process started. Well under the 10 s hook timeout, also on slow CI runners.
 const MAX_CHECK_MS = 3000;
 let pathChecks = 0;
+// Script files of shell calls. They are checked again when every `cd` target is known.
+const scriptFiles = [];
+// True when an option lets a plain `*` match dotfiles. bash turns it on with GLOBIGNORE too.
+let globsMatchDots = false;
+const GLOB_DOTS = /dotglob|globdots|globignore/i;
+// The zsh qualifier `D` does the same for one glob: `*(D)`, `*(#q.D)`.
+const DOT_QUALIFIER = /\((?:#q)?[^()|D]*D[^()|]*\)$/;
 // Shell option readings can grow fast (`bash -c -o bash -c -o ...`), so one tool call gets a fixed budget.
 const MAX_SHELL_STRINGS = 200;
 const MAX_SHELL_CHARS = 1_000_000;
 let shellStrings = 0;
 let shellChars = 0;
 let envNames;
+
+// Any other exit code than 2 can let the call through.
+process.on('uncaughtException', () =>
+  block('The guard could not check this call, so it is blocked to be safe.'),
+);
 
 let input;
 try {
@@ -458,8 +526,9 @@ try {
 
 const tool = String(input?.tool_name ?? '');
 const args = input?.tool_input ?? {};
-// The tester subagent or a session started with `claude --agent tester`. Claude Code sets agent_type, not the model.
-const isTester = input?.agent_type === 'tester';
+// The tester agent and its test-runner. Claude Code sets agent_type, not the model. It is empty in the main session (the PM).
+const role = input?.agent_type;
+const isTester = role === 'tester' || role === 'test-runner';
 const projectDir = realPathOf(
   resolve(process.env.CLAUDE_PROJECT_DIR ?? input?.cwd ?? process.cwd()),
 );
@@ -471,22 +540,34 @@ const startDir = input?.cwd
 if (FILE_TOOLS.has(tool)) {
   const filePath = String(args.file_path ?? args.notebook_path ?? '');
   if (ENV_NAME.test(basename(filePath))) block(NO_ENV);
-  if (SECRET_FILE.test(filePath) || isSecretPath(filePath)) block(NO_SECRETS);
+  const files = pathReadings(projectDir, filePath);
+  if (
+    SECRET_FILE.test(filePath) ||
+    [filePath, ...files].some((file) => isSecretPath(file))
+  )
+    block(NO_SECRETS);
   if (
     isTester &&
     WRITE_TOOLS.has(tool) &&
-    !isTesterFile(filePath) &&
-    !isTempPath(filePath)
+    !files.every((file) => isTesterFile(file) || isTempPath(file))
   )
     block(TESTER_SCOPE);
+  if (
+    ROLE_FOLDERS.has(role) &&
+    WRITE_TOOLS.has(tool) &&
+    !files.every((file) => isRoleFile(file) || isTempPath(file))
+  )
+    block(ROLE_SCOPE);
 }
-if (
-  ['Agent', 'Task'].includes(tool) &&
-  String(args.subagent_type ?? '')
+if (['Agent', 'Task'].includes(tool) && role) {
+  const target = String(args.subagent_type ?? '')
     .trim()
-    .toLowerCase() === 'tester'
-)
-  block(NO_TESTER_SUBAGENT);
+    .toLowerCase();
+  const isRole = (name) =>
+    ROLE_FOLDERS.has(name) || ['tester', 'test-runner'].includes(name);
+  const allowed = role === 'tester' && target === 'test-runner';
+  if ((isRole(role) || isRole(target)) && !allowed) block(NO_ROLE_SPAWN);
+}
 if (tool === 'Grep') {
   const path = String(args.path ?? '');
   if (
@@ -499,7 +580,10 @@ if (tool === 'Grep') {
   }
   if (SECRET_FILE.test(path) || (path && isSecretPath(path))) block(NO_SECRETS);
 }
-if (tool === 'Bash' || /^mcp__.+__run_in_terminal$/.test(tool)) {
+if (
+  ['Bash', 'Monitor'].includes(tool) ||
+  /^mcp__.+__run_in_terminal$/.test(tool)
+) {
   checkCommand(String(args.command ?? ''));
 }
 if (/^mcp__.+__(preview_start|navigate)$/.test(tool)) {
@@ -534,6 +618,7 @@ function checkCommand(command) {
     /\bCDPATH\+?=/.test(plain)
   )
     block(NO_UNCHECKABLE);
+  globsMatchDots = GLOB_DOTS.test(plain.replace(/_/g, ''));
   const globWords = [];
   const commands = splitCommand(command, 0, globWords);
   if (dotGlobs(globWords).some(globMatchesEnv)) block(NO_ENV);
@@ -554,12 +639,13 @@ function checkCommand(command) {
     globWords.some(secretGlob)
   )
     block(NO_SECRETS);
+  if (commands.some(isShortFor)) block(NO_UNCHECKABLE);
   for (const words of commands) {
     if (['cd', 'pushd'].includes(commandName(words[0]))) {
       // A `cd` can fail or be skipped, so a relative one is resolved from every earlier folder.
-      const target = expandPath(skipOptions(words.slice(1))[0] ?? homedir());
+      const target = skipOptions(words.slice(1))[0] ?? homedir();
       for (const base of bases()) {
-        const dir = resolve(base, target);
+        const dir = resolve(base, expandPath(target, base));
         if (!cdTargets.includes(dir)) cdTargets.push(dir);
       }
       if (cdTargets.length > MAX_CD_TARGETS)
@@ -595,9 +681,8 @@ function checkCommand(command) {
             block('This command names too many paths to check.');
           checkTime();
           if (
-            isSecretPath(
-              resolve(dir, expandPath(path)),
-              glob || /[*?[{(]/.test(dir),
+            pathReadings(dir, expandPath(path, dir)).some((full) =>
+              isSecretPath(full, glob || /[*?[{(]/.test(dir)),
             )
           )
             block(NO_SECRETS);
@@ -615,6 +700,7 @@ function checkCommand(command) {
     if (!isTester && isAppStart(words)) block(NO_APP_START);
     if (isTester && changesAppCode(words)) block(TESTER_SCOPE);
   }
+  if (scriptFiles.some(isStdinFile)) block(NO_PIPED_SHELL);
 }
 
 /**
@@ -707,10 +793,11 @@ function rgGlob(word, next) {
 /** A glob word that can expand to a credential folder: `~/.aw?/x`, `~/.ss[h]`, `~/.config/gclou?`. */
 function secretGlob(glob) {
   if (!hasGlob(glob)) return false;
-  const parts = expandPath(glob).split('/');
+  const dots = matchesDots(glob);
+  const parts = withoutDotQualifier(expandPath(glob)).split('/');
   // A plain `*` skips dotfiles, so only a part that starts like a dotfile can reach `.aws` or `.config`.
   const dotPart = (part, names) =>
-    /^[.[{(]/.test(part) && partMatches(part, names);
+    (dots || /^[.[{(]/.test(part)) && partMatches(part, names);
   return parts.some(
     (part, i) =>
       dotPart(
@@ -720,6 +807,15 @@ function secretGlob(glob) {
       (dotPart(parts[i - 1] ?? '', ['.config']) &&
         partMatches(part, ['gcloud', 'gh'])),
   );
+}
+
+/** True when `*` in this glob also matches dotfiles. */
+function matchesDots(glob) {
+  return globsMatchDots || DOT_QUALIFIER.test(glob);
+}
+
+function withoutDotQualifier(glob) {
+  return glob.replace(DOT_QUALIFIER, '');
 }
 
 /** True when one path part (a glob or a plain name) matches one of the names, ignoring case. */
@@ -737,14 +833,20 @@ function partMatches(part, names) {
 
 /** Shell words with unquoted glob characters (`.*`, `.en?`, `{.,}env`) that can expand to a dotfile. */
 function dotGlobs(globWords) {
-  return globWords
-    .map((glob) => glob.split('/').pop() ?? '')
-    .filter(
-      (name) =>
-        name !== '{' &&
-        /(^|[^\\])[*?[{(]/.test(name) &&
-        (/^[.(]/.test(name) || /(^|[^\\])\{/.test(name)),
-    );
+  const lastPart = (glob) => glob.split('/').pop() ?? '';
+  const wild = (name) => name !== '{' && /(^|[^\\])[*?[{(]/.test(name);
+  return [
+    ...globWords
+      .map(lastPart)
+      .filter(
+        (name) =>
+          wild(name) && (/^[.(]/.test(name) || /(^|[^\\])\{/.test(name)),
+      ),
+    ...globWords
+      .filter(matchesDots)
+      .map((glob) => lastPart(withoutDotQualifier(glob)))
+      .filter(wild),
+  ];
 }
 
 /** Claude Code splits a Grep glob on spaces and on commas outside braces, so each part is checked. */
@@ -777,7 +879,7 @@ function globMatchesEnv(glob) {
   }
 }
 
-/** ENV_SAMPLES plus the env file names in the top two folder levels of the project. Names only, never content. */
+/** ENV_SAMPLES plus the env file names in the top two folder levels and in `apps/*`. Names only, never content. */
 function envSamples() {
   if (envNames) return envNames;
   const names = new Set(ENV_SAMPLES);
@@ -790,6 +892,8 @@ function envSamples() {
       folders.push(join(projectDir, entry.name));
     }
   }
+  for (const entry of listFolder(join(projectDir, 'apps')))
+    if (entry.isDirectory()) folders.push(join(projectDir, 'apps', entry.name));
   for (const folder of folders) {
     for (const entry of listFolder(folder))
       if (ENV_NAME.test(entry.name)) names.add(entry.name);
@@ -917,13 +1021,12 @@ function findExecs(words) {
  */
 function readsCodeFromStdin(words, real) {
   const name = commandName(real[0]);
-  // `/dev/./stdin` and `//dev/stdin` are stdin too, so the path is normalized first.
-  const fromStdin = (file) =>
-    !file ||
-    file === '-' ||
-    file.includes(SUBSTITUTION) ||
-    globbedWords.has(file) ||
-    bases().some((base) => STDIN_FILE.test(resolve(base, expandPath(file))));
+  const fromStdin = (file) => {
+    if (!file || file === '-') return true;
+    if (file.includes(SUBSTITUTION) || globbedWords.has(file)) return true;
+    scriptFiles.push(file);
+    return isStdinFile(file);
+  };
   if (name === 'source' || name === '.')
     return fromStdin(shellOperands(real).file);
   if (!SHELLS.has(name)) return false;
@@ -938,6 +1041,13 @@ function readsCodeFromStdin(words, real) {
   if (words.scriptHeredoc || words.heredocStdin) return false;
   const { file, stdin } = shellOperands(real);
   return stdin || fromStdin(file);
+}
+
+/** `/dev/./stdin`, `//dev/stdin` and `cd /dev; bash stdin` are stdin too, so the path is normalized first. */
+function isStdinFile(file) {
+  return bases().some((base) =>
+    STDIN_FILE.test(resolve(base, expandPath(file, base))),
+  );
 }
 
 /** The script file of a shell call, past options and their values. `stdin` is set by `-s`, which reads stdin even with arguments. */
@@ -960,8 +1070,8 @@ function shellOperands(words) {
       continue;
     }
     const group = /^[-+]([a-zA-Z]+)$/.exec(word)?.[1] ?? '';
-    // zsh `-oshwordsplit` names the option in the same word.
-    if (/^[oO]./.test(group)) continue;
+    // Only zsh names the option in the same word: `-oshwordsplit`. bash reads `-ox` as `-o` and `-x`.
+    if (commandName(words[0]) === 'zsh' && /^[oO]./.test(group)) continue;
     if (group.includes('s')) stdin = true;
     // Each `o` or `O` in a group takes the next word: `-euo pipefail`, `-Ox extglob`.
     i += (group.match(/[oO]/g) ?? []).length;
@@ -1008,11 +1118,18 @@ function parseCommands(line, nested, globWords) {
       // A zsh glob qualifier with `e` or `+`, like `*(e:'git push':)`, runs code.
       if (
         !inTest &&
-        /\([^()]*[e+][^()]*\)$/.test((glob ?? '').replace(/\\./g, ''))
+        /\([^()e+]*[e+][^()]*\)$/.test((glob ?? '').replace(/\\./g, ''))
       )
         block(NO_UNCHECKABLE);
-      if (word === '[[') inTest = true;
-      if (word === ']]') inTest = false;
+      // Only an unquoted `[[` in front of a command starts a test. As an argument it is plain text.
+      if (
+        glob === '[[' &&
+        commands
+          .at(-1)
+          .every((w) => SHELL_KEYWORDS.has(w) || GROUP_KEYWORDS.has(w))
+      )
+        inTest = true;
+      if (glob === ']]') inTest = false;
       commands.at(-1).push(word);
       globWords.push(glob ?? '');
       if (hasGlob(glob ?? '')) globbedWords.add(word);
@@ -1161,6 +1278,7 @@ function parseCommands(line, nested, globWords) {
       const end = substitutionEnd(line, i - 1);
       const text = line.slice(i + 1, end);
       collectSubstitutions(text, nested);
+      collectProcesses(text, nested);
       add(`(${text})`, true);
       i = end;
     } else if (
@@ -1325,6 +1443,23 @@ function collectSubstitutions(text, nested, depth = 0) {
   }
 }
 
+/** The zsh short loop `for x (a b) cmd`. Its body has no separator to split on, so the guard cannot read it. */
+function isShortFor(words) {
+  if (!['for', 'foreach'].includes(words[0])) return false;
+  const list = words.findIndex((word) => word.includes('('));
+  return list > 0 && !words.slice(0, list).includes('in');
+}
+
+/** Commands in `<(...)`, `>(...)` and zsh `=(...)` of an array. Quotes are ignored, which can only find too many. */
+function collectProcesses(text, nested) {
+  for (let i = 0; i < text.length; i += 1) {
+    if (!/[<>=]/.test(text[i]) || text[i + 1] !== '(') continue;
+    const end = substitutionEnd(text, i);
+    nested.push(text.slice(i + 2, end));
+    i = end;
+  }
+}
+
 /** Drops `VAR=1`, shell keywords and wrappers like `timeout 10`, so the real command comes first. */
 function unwrap(words) {
   let rest = words;
@@ -1455,8 +1590,12 @@ function afterShellOptions(words) {
       if (i > 0) add(words.slice(i).join(' '));
       starts.push(i + 1);
       // The word after `-o`/`-O` is a value in bash but can be the string or another option in zsh, so follow both readings.
-      if (/^[-+][a-zA-Z]*[oO]/.test(word) && i + 1 < words.length)
-        starts.push(i + 2);
+      // Each value letter takes a word of its own: `-oO pipefail extglob`.
+      const values = /^[-+][a-zA-Z]*[oO]/.test(word)
+        ? (word.match(/[oO]/g) ?? []).length
+        : 0;
+      for (let n = 1; n <= values && i + n < words.length; n += 1)
+        starts.push(i + n + 1);
     }
   }
   return [...strings];
@@ -1524,6 +1663,8 @@ function launched(words) {
     const script = skipOptions(words.slice(1));
     return FIXERS.has(commandName(script[0])) ? script : null;
   }
+  if (['bundle', 'bundler'].includes(name) && words[1] === 'exec')
+    return skipOptions(words.slice(2));
   if (!PACKAGE_MANAGERS.has(name)) return null;
   const script = scriptName(words);
   const at = words.indexOf(script);
@@ -1535,6 +1676,9 @@ function launched(words) {
   return RUNNERS.has(script) ||
     FIXERS.has(script) ||
     DEPLOY_TOOLS.has(script) ||
+    SHIP_TOOLS.has(script) ||
+    NEVER_RUN.has(script) ||
+    START_TOOLS.has(script) ||
     TERRAFORMS.has(script)
     ? words.slice(at)
     : null;
@@ -1551,7 +1695,8 @@ function commandRule(words, depth = 0) {
   if (
     GUARDED_TOOLS.has(name) ||
     TERRAFORMS.has(name) ||
-    DEPLOY_TOOLS.has(name)
+    DEPLOY_TOOLS.has(name) ||
+    SHIP_TOOLS.has(name)
   ) {
     const flags =
       {
@@ -1672,6 +1817,22 @@ function hardRule(words) {
     const [command] = skipOptions(words.slice(1));
     if (command && !DEPLOY_TOOL_READS.has(command)) return NO_DEPLOY;
   }
+  if (NEVER_RUN.has(name)) return NO_DEPLOY;
+  if (
+    name === 'codex' &&
+    words.some((word) => /^--(yolo|dangerously-)|danger-full-access/.test(word))
+  )
+    return NO_CODEX_BYPASS;
+  if (
+    PACKAGE_MANAGERS.has(name) &&
+    /^(deploy|release|submit|ship)(:|$)/.test(scriptName(words))
+  )
+    return NO_DEPLOY;
+  if (SHIP_TOOLS.has(name)) {
+    if (!isInfoCall(words) && !SHIP_TOOL_READS.test(words[1] ?? ''))
+      return NO_DEPLOY;
+  }
+  if (name === 'expo' && sub === 'publish') return NO_DEPLOY;
   if (PACKAGE_MANAGERS.has(name) && words.includes('publish')) return NO_DEPLOY;
   if (
     PACKAGE_MANAGERS.has(name) &&
@@ -1789,6 +1950,9 @@ function secretRule(words) {
 function isTestRun(words, depth = 0) {
   if (depth > MAX_NESTING) return true;
   const name = commandName(words[0]);
+  // Downloading browsers is an install, not a test run.
+  if (name === 'playwright' && (isInfoCall(words) || words[1] === 'install'))
+    return false;
   if (RUNNERS.has(name)) return true;
   const inner = launched(words);
   if (inner) return inner.length > 0 && isTestRun(inner, depth + 1);
@@ -1803,7 +1967,13 @@ function isTestRun(words, depth = 0) {
   );
 }
 
-function isAppStart(words) {
+/** Only asks for the version or the help text. */
+function isInfoCall(words) {
+  return words.length === 2 && INFO_ARGS.has(words[1]);
+}
+
+function isAppStart(words, depth = 0) {
+  if (depth > MAX_NESTING) return true;
   const name = commandName(words[0]);
   if (
     words.includes('start') &&
@@ -1818,7 +1988,7 @@ function isAppStart(words) {
     return true;
   if (
     PACKAGE_MANAGERS.has(name) &&
-    /^(start|dev|serve)(:|$)/.test(scriptName(words))
+    /^(start|dev|serve|ios|android|web)(:|$)/.test(scriptName(words))
   )
     return true;
   if (
@@ -1826,6 +1996,15 @@ function isAppStart(words) {
     words.slice(1).some((word) => word === '.' || word === './')
   )
     return true;
+  if (START_TOOLS.has(name) && !isInfoCall(words)) {
+    const [command = ''] = skipOptions(words.slice(1), START_TOOLS.get(name));
+    if (/^(|start|dev|serve|preview|run:.*)$/.test(command)) return true;
+    // `vite some-folder` serves that folder.
+    if (name === 'vite' && !['build', 'optimize'].includes(command))
+      return true;
+  }
+  const inner = launched(words) ?? pnpmFallback(words);
+  if (inner?.length && isAppStart(inner, depth + 1)) return true;
   // Runs the entry file directly: `node dist/src/main.js`, `npx ts-node src/main.ts`.
   return (
     EXECUTORS.has(name) &&
@@ -1926,9 +2105,21 @@ function isTesterFile(filePath) {
   const rel = projectPath(filePath);
   return (
     rel !== null &&
-    (/\.(spec|e2e-spec)\.ts$/.test(rel) ||
-      rel.startsWith('test/') ||
+    (/\.(spec|e2e-spec|test)\.tsx?$/.test(rel) ||
+      /^(apps\/[^/]+\/)?test\//.test(rel) ||
+      /^apps\/[^/]+\/e2e\//.test(rel) ||
       (rel.startsWith('tasks/') && rel.endsWith('.md')))
+  );
+}
+
+/** A file in the folders of the current role. */
+function isRoleFile(filePath) {
+  const rel = projectPath(filePath);
+  return (
+    rel !== null &&
+    ROLE_FOLDERS.get(role).some((folder) =>
+      folder.endsWith('/') ? rel.startsWith(folder) : rel === folder,
+    )
   );
 }
 
@@ -1941,32 +2132,38 @@ function isAppPath(target) {
   const path = expandPath(target);
   // An unknown `$NAME` or `$(...)` could point anywhere, so it counts as app code.
   if (path.includes('$') || path.includes(SUBSTITUTION)) return true;
-  return bases().some((base) => {
-    const full = resolve(base, path);
-    const rel = projectPath(full);
-    return (
-      rel !== null &&
-      !/^(dist|coverage|node_modules)(\/|$)/.test(rel) &&
-      !isTesterFile(full)
-    );
-  });
+  return bases().some((base) =>
+    pathReadings(base, path).some((full) => {
+      const rel = projectPath(full);
+      return (
+        rel !== null &&
+        !/^(apps\/[^/]+\/)?(dist|coverage|node_modules)(\/|$)/.test(rel) &&
+        !isTesterFile(full)
+      );
+    }),
+  );
 }
 
-/** `~`, `$HOME` and `$TMPDIR` as the shell expands them. Other variables stay as they are. */
-function expandPath(word) {
+/** `~`, `$HOME` and `$TMPDIR` as the shell expands them, and `$PWD` as `pwd`. Other variables stay as they are. */
+function expandPath(word, pwd) {
   // Only `${NAME}`, or a bare `$NAME` not followed by a word character, `:` or `[`. `${HOME:0:0}` and zsh `$HOME:h` stay dynamic.
-  // `$PWD` is known only while there is one possible folder.
-  return word
+  // Without `pwd`, `$PWD` is known only while there is one possible folder.
+  const path = word
     .replace(/^~(?=\/|$)/, homedir())
     .replace(
       /\$(?:\{(HOME|TMPDIR|PWD)\}|(HOME|TMPDIR|PWD)(?![\w:[]))/g,
       (whole, braced, bare) => {
         const name = braced ?? bare;
         if (name !== 'PWD') return process.env[name] ?? whole;
+        if (pwd) return pwd;
         const all = bases();
         return all.length === 1 ? all[0] : whole;
       },
     );
+  // `cd $PWD$PWD` doubles the path each time.
+  if (path.length - word.length > 4096)
+    block('This path is too long to check.');
+  return path;
 }
 
 /** The path inside the project (`''` is the root), or null when it is outside. Symlinks are followed. */
@@ -1985,6 +2182,24 @@ function isTempPath(filePath) {
     const rel = relative(realPathOf(dir), full);
     return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
   });
+}
+
+/** The path as text and, with a `..` in it, also as the OS opens it. A tool can use either one, so both are checked. */
+function pathReadings(base, path) {
+  const text = resolve(base, path);
+  if (!path.split('/').includes('..')) return [text];
+  return [...new Set([text, afterLinks(base, path, 0)])];
+}
+
+/** Applies each `..` to the real folder before it, like the OS. `resolve()` only cuts the text. */
+function afterLinks(base, path, depth) {
+  let current = isAbsolute(path) ? sep : base;
+  for (const part of path.split('/')) {
+    checkTime();
+    if (part === '..') current = dirname(followLinks(current, depth)[0]);
+    else if (part && part !== '.') current = childPath(current, part);
+  }
+  return current;
 }
 
 /** Resolves symlinks in the part of the path that exists, so a link from test/ into src/ is caught. Cached. */
@@ -2036,7 +2251,7 @@ function followLinks(path, depth) {
             block('This path has too many links to check.');
           else
             [real, missing] = followLinks(
-              resolve(dirname(real), link),
+              afterLinks(dirname(real), link, depth + 1),
               depth + 1,
             );
         }

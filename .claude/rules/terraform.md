@@ -2,7 +2,7 @@
 paths:
   - "infra/**"
   - ".github/workflows/**"
-  - "Dockerfile"
+  - "apps/api/Dockerfile"
 ---
 
 # Terraform and deploy rules

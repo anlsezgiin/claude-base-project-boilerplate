@@ -1,5 +1,5 @@
 packages:
-  - '.'
+  - 'apps/*'
 
 # Do not install package versions younger than 3 days (protects against fresh malware releases).
 minimumReleaseAge: 4320
@@ -15,6 +15,10 @@ allowBuilds:
   esbuild: true
   msgpackr-extract: true
   unrs-resolver: true
+
+# drizzle-kit still pulls an old esbuild with a known security problem through this package.
+overrides:
+  "@esbuild-kit/core-utils>esbuild": "^0.25.4"
 
 # @nest-lab/throttler-storage-redis works with Nest 12 but its peer range still says 11.
 peerDependencyRules:

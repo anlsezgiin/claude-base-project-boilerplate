@@ -1,8 +1,10 @@
-# NestJS Boilerplate
+# Product Boilerplate
 
-A small, production-ready NestJS API to start new backends from. It ships auth, roles, mail, queues, webhooks, health checks and Swagger. Everything else you add per project.
+One repo to build and launch a whole product with Claude Code: API, mobile app, web, admin panel, design, marketing and store pages. A PM session runs a team of role agents (see [Working with Claude Code](#working-with-claude-code)).
 
-**Stack:** NestJS 12 · TypeScript 6 · Drizzle ORM + PostgreSQL · Redis · BullMQ · Zod · Pino · Swagger · Node 26 · pnpm
+The API is ready to use. It ships auth, roles, mail, queues, webhooks, health checks and Swagger. The mobile, web and admin folders start empty, and the agents create those apps in the first task.
+
+**API stack:** NestJS 12 · TypeScript 6 · Drizzle ORM + PostgreSQL · Redis · BullMQ · Zod · Pino · Swagger · Node 26 · pnpm
 
 ## Quick start
 
@@ -10,21 +12,24 @@ Needs Node 26.12.1 or newer (`nvm use` picks the version in `.nvmrc`; older 26.x
 
 ```bash
 pnpm install
-cp .env.example .env      # then fill in your values
-docker compose up -d      # local PostgreSQL + Redis
-pnpm db:push              # create the tables in the local DB
-pnpm start:dev            # http://localhost:3000
+cp apps/api/.env.example apps/api/.env   # then fill in your values
+docker compose up -d                     # local PostgreSQL + Redis
+pnpm db:push                             # create the tables in the local DB
+pnpm start:dev                           # http://localhost:3000
 ```
 
 Swagger: http://localhost:3000/api/v1/docs (mobile view: `/api/v1/mobile/docs`).
 
-## What is inside
+## What is inside the API
+
+Paths start in `apps/api/src/modules/`.
 
 | Feature | What it does | Where |
 |---|---|---|
 | Auth | Email + password (register, login, email verification, forgot/reset/change password, logout), Google and Apple sign-in, JWT access + rotating refresh tokens | `platform/auth` |
+| Error tracking | Optional Sentry reports for unexpected errors (5xx, failed jobs, startup, migrations). Error texts are hidden, and no user data is sent except the user ID. Off without `SENTRY_DSN` | `shared/error-tracking` |
 | Guards | Every route needs a JWT unless `@Public()`. `@Roles(UserRole.ADMIN)` for admin routes. `@ApiKeyAuth()` for server-to-server routes | `shared/common/guards` |
-| Rate limits | 100 requests/min per IP everywhere, 5/min on login, register and password routes | `app.module.ts`, `auth/decorators` |
+| Rate limits | 100 requests/min per IP everywhere, 5/min on login, register and password routes | `../app.module.ts`, `auth/decorators` |
 | Mail | Queued emails (ZeptoMail) with HTML templates. Skipped with a warning until configured | `platform/mail` |
 | Webhooks | Signed (HMAC) outgoing webhooks with retries. Import `WebhookDeliveryModule` in the feature that needs it | `platform/webhooks` |
 | Queue | BullMQ on Redis, shared by mail and webhooks | `platform/queue` |
@@ -60,34 +65,50 @@ Email codes (verify and reset) allow 5 tries per code. After 10 wrong codes or 1
 ## Project structure
 
 ```
-src/
-├── main.ts                 bootstrap: helmet, CORS, validation, Swagger
-├── app.module.ts           modules + global guards
-├── swagger/                Swagger setup
-└── modules/
-    ├── shared/             common (config, errors, guards, decorators), database, redis
-    ├── platform/           auth, mail, queue, webhooks, health, internal, seeds
-    └── _template/todo/     copy this to start a new feature
+apps/
+├── api/                    NestJS API (its own Dockerfile, tests and .env.example)
+│   └── src/
+│       ├── main.ts         bootstrap: helmet, CORS, validation, Swagger
+│       ├── app.module.ts   modules + global guards
+│       ├── swagger/        Swagger setup
+│       └── modules/
+│           ├── shared/     common (config, errors, guards, decorators), database, redis
+│           ├── platform/   auth, mail, queue, webhooks, health, internal, seeds
+│           └── _template/todo/   copy this to start a new feature
+├── mobile/                 Expo app (created in the first mobile task)
+├── web/                    public site and web app (created in the first web task)
+└── admin/                  admin panel (created in the first admin task)
+design/                     design direction (DESIGN.md) and images
+marketing/                  brand, campaigns, posts, images
+store/                      store texts, screenshots, release files
+product/                    product brief, feature specs, research, metrics, legal drafts, support
 infra/                      Terraform for GCP (infra/gcp) or AWS (infra/aws), see infra/README.md
+test/                       tests for the repo itself: guard hook, deploy workflow, version pins
 .claude/                    Claude Code setup (see below)
 ```
 
-**New feature:** copy `src/modules/_template/todo` into `src/modules/user/<name>` or `admin/<name>`, rename it, add its table in `src/modules/shared/database/schema/`, and import the module in `app.module.ts`. Code rules: [`.claude/rules/nestjs.md`](.claude/rules/nestjs.md).
+**New API feature** (paths in `apps/api/`): copy `src/modules/_template/todo` into `src/modules/user/<name>` or `admin/<name>`, rename it, add its table in `src/modules/shared/database/schema/`, and import the module in `app.module.ts`. Code rules: [`.claude/rules/nestjs.md`](.claude/rules/nestjs.md).
 
 ## Environment variables
 
-All of them are listed with short notes in [`.env.example`](.env.example) and checked at boot by [`env.schema.ts`](src/modules/shared/common/config/env.schema.ts). The app does not start with an invalid value. In production `JWT_SECRET` must be a random value of 32+ characters.
+All of them are listed with short notes in [`apps/api/.env.example`](apps/api/.env.example) and checked at boot by [`env.schema.ts`](apps/api/src/modules/shared/common/config/env.schema.ts). The API does not start with an invalid value. The file belongs in `apps/api/.env`, not in the repo root. In production `JWT_SECRET` must be a random value of 32+ characters.
 
 ## Scripts
 
+Run them in the repo root. `build`, `lint`, `format` and `test` run for every app. For one app, add a filter: `pnpm --filter api test`.
+
 | Command | What it does |
 |---|---|
-| `pnpm start:dev` | Dev server with watch |
-| `pnpm build` / `pnpm start:prod` | Build / run the build |
-| `pnpm lint` / `pnpm lint:check` | Oxlint (fix / check) + project rules ([`scripts/check-rules.mjs`](scripts/check-rules.mjs)) |
+| `pnpm start:dev` | API dev server with watch |
+| `pnpm build` | Build every app |
+| `pnpm --filter api start:prod` | Run the API build |
+| `pnpm lint` / `pnpm lint:check` | Oxlint (fix / check) + project rules ([`check-rules.mjs`](apps/api/scripts/check-rules.mjs)) |
 | `pnpm format` / `pnpm format:check` | Oxfmt |
-| `pnpm test` / `pnpm test:e2e` / `pnpm test:cov` | Jest unit / e2e (needs `docker compose up -d`) / coverage |
+| `pnpm test` / `pnpm test:e2e` | Jest unit / repo tests + e2e (needs `docker compose up -d --wait db-e2e redis-e2e`) |
+| `pnpm test:repo` / `pnpm --filter api test:cov` | Repo tests only / API coverage |
 | `pnpm db:generate` / `db:migrate` / `db:push` / `db:studio` | Drizzle migrations and tools |
+
+**e2e on other ports:** set `E2E_PG_PORT` and `E2E_REDIS_PORT` for Docker, and `E2E_PG_URL` and `E2E_REDIS_URL` for the tests.
 
 **Project rules** (`pnpm lint:check`): one class per `*.dto.ts`, one enum per file in an `enums/` folder, no `any`, no `as unknown as`, no `as never`, no `Promise<any|unknown>`, no database access in a `*.service.ts`.
 
@@ -106,43 +127,79 @@ Deploy is **off by default**, so a fresh copy never deploys. Turn it on by setti
 
 ## Working with Claude Code
 
-This repo has a Claude Code setup that follows the team rules.
-
-**Start here:** in a new project, run `/project-setup` before anything else. While `Project info` in `CLAUDE.md` says NOT SET, Claude asks you to run it first.
-
-| File | What it does |
-|---|---|
-| [`CLAUDE.md`](CLAUDE.md) | Main rules Claude reads every session: project info, hard rules, task flow, MD folders |
-| `.claude/settings.json` | Blocks commit/push, deploy commands and secret files (`.env`, `*.tfvars`, keys) |
-| `.claude/hooks/guard.mjs` | Blocks env and secret files, commit/push/deploy commands, secret managers (doppler, op, infisical, dotenv), tests or app starts outside the tester session, and tester writes to app code |
-| `.claude/agents/tester.md` | The **tester** session: writes and runs all tests, reviews the code, logs runs, writes corrections, ends each round with a coder prompt |
-| `.claude/rules/` | Code rules (load when Claude touches `src/`, `test/` or `infra/`) |
-| `.claude/skills/` | Slash commands (below) |
-| `.claude/templates/` | MD templates for tasks, messages, logs and changelogs |
-
-**Task flow:** each task runs with two sessions, one coder and one tester. Keep both open for the whole task.
+You talk to one session, the **PM**. It plans the work, starts the role agents, checks what they did and reports back. You never carry messages between agents.
 
 ```bash
 claude
 ```
 
-```bash
-claude --agent tester
-```
+**Start here:** in a new project, run `/project-setup` before anything else. Pick Opus as the model for the PM session. Then just say what you want: "Users should be able to delete their account" or "Plan the launch for next month".
 
-The coder ends with a **tester prompt**. Paste it into the tester session. The tester ends with a **coder prompt** (fixes, or PASS → `/task-done`). Paste it back. Repeat until PASS. Formats are in `CLAUDE.md` → How a task runs.
+**Only a rough idea?** Say it as it is ("I want to make an English learning app") or run `/product-brief`. The PM talks it through with you like a business analyst: who it is for, which feature carries it, what comes first and what never. The result is `product/brief/PRODUCT.md`, and nothing gets designed or built before you say yes to it.
+
+### The team
+
+| Agent | Job | Model | Writes in |
+|---|---|---|---|
+| `analyst` | checks the product brief for gaps, writes feature specs | opus | `product/brief`, `product/specs` |
+| `backend` | API, database, infra files | opus | `apps/api`, `infra` |
+| `mobile` | iOS and Android app (Expo) | opus | `apps/mobile` |
+| `web` | site, web app, admin panel | sonnet | `apps/web`, `apps/admin` |
+| `designer` | screens, design system, images | opus | `design`, Figma |
+| `tester` | writes tests, reviews every code change | sonnet | test files, `tasks` |
+| `test-runner` | runs the commands for the tester | haiku | nothing |
+| `security` | sensitive changes and releases | sonnet (opus when critical) | nothing |
+| `marketing` | brand, launch plan, posts, landing copy | opus | `marketing` |
+| `release` | store pages, release checklist, ship steps | sonnet | `store` |
+| `researcher` | competitors, users, idea checks | sonnet | `product/research` |
+| `growth` | what to measure, reports | sonnet | `product/metrics` |
+| `legal` | privacy, terms, KVKK/GDPR drafts | opus | `product/legal` |
+| `support` | sorts user feedback, drafts replies, keeps the FAQ | sonnet | `product/support` |
+
+**Yours alone:** commits, pushes and PRs, deploys, store uploads, posts and emails, and anything that costs money. Agents prepare these and give you the steps.
+
+**Task flow:** task file → agents → tester (and security for sensitive work) → fixes until PASS → `/task-done` → you commit. Work without code goes to you for a yes instead of the tester.
+
+### Files
+
+| File | What it does |
+|---|---|
+| [`CLAUDE.md`](CLAUDE.md) | Main rules: project info, hard rules, team, task flow, MD folders |
+| `.claude/agents/` | One file per role: job, limits, model and skills |
+| `.claude/rules/` | Code rules for the API, mobile, web and Terraform. They load by folder |
+| `.claude/skills/` | Slash commands (below) |
+| `.claude/templates/` | MD templates for tasks, logs, campaigns, posts and releases |
+| `.claude/settings.json` | Blocks commit/push, deploy commands and secret files (`.env`, `*.tfvars`, keys) |
+| `.claude/hooks/guard.mjs` | Blocks env and secret files, commit/push/deploy commands, secret managers, tests or app starts outside the tester, and tester writes to app code |
 
 The guard fails closed: if it cannot run (for example `node` is not on your PATH), Claude's tool calls are blocked until you fix it. It needs Claude Code 2.1.295 or newer.
 
 **Slash commands:**
-- `/project-setup`: first run on a new project or a new clone. Asks the project questions and creates the MD folders.
-- `/task-done`: closes a task. Changelog, file moves, branch check and the final report.
+- `/project-setup`: first run on a new project or a new clone. Asks the project questions, creates the folders and checks the skills.
+- `/product-brief`: talks a rough idea or a vague feature through with you, until it is clear enough to build.
+- `/task-done`: closes a task. Changelog, file moves, follow-ups and the final report.
+- `/codex-image`: makes an image with your Codex login.
 - `/compare-branches`: before you commit, checks other devs' branches for overlaps and conflicts.
-- `/message <team> <topic>`: writes a message MD for frontend, backend, flutter or design, or handles the inbox.
+- `/message <team> <topic>`: writes a message MD for people outside this repo, or handles the inbox.
 
-**Backend only:** this scaffold is for the backend. `communication/frontend/`, `flutter/` and `design/` hold MD messages to those teams, not their code. Claude does not offer to build frontend, Flutter or design code; ask it directly if you really want that.
+### Skills the agents use
 
-**MD folders** (`docs/`, `tasks/`, `communication/`) stay on your machine (gitignored). `internal/INTERNAL_CHANGELOG.md` is committed and shared by the backend devs. Personal Claude settings go in `.claude/settings.local.json` (gitignored).
+These are not in the repo. A missing skill is skipped without an error, so check them on a new machine (`/project-setup` helps).
+
+| Skill | Used by | How to get it |
+|---|---|---|
+| `figma:*` | designer, mobile, web | Figma plugin in your claude.ai account |
+| `engineering:*` | tester, backend, security, release | Engineering plugin in your claude.ai account |
+| `marketing:*` (optional) | marketing | Marketing plugin in your claude.ai account |
+| `expo:*` | mobile, release | `claude plugin install expo@claude-plugins-official` |
+| `react-native-best-practices` | mobile | `npx skills add software-mansion-labs/skills --skill react-native-best-practices -g -a claude-code` |
+| `vercel-react-best-practices` | web | `npx skills add vercel-labs/agent-skills --skill vercel-react-best-practices -g -a claude-code` |
+| `antislop`, `-ui`, `-human`, `-layoutmobile` | designer, marketing, web, mobile, release, support | `npx antislop-ai`, then `npx antislop-ai --mode during` |
+| Codex CLI 0.180.0 or newer | designer, marketing | `npm install -g @openai/codex@latest`, then `codex login` |
+
+`app-store-screenshot-studio` (release) and `apple-design` (web) are personal skills. The agents work without them.
+
+**MD folders** (`docs/`, `tasks/`, `communication/`) stay on your machine (gitignored). `internal/INTERNAL_CHANGELOG.md` is committed and shared by the devs. `design/`, `marketing/`, `store/` and `product/` are committed. Put exports with user data only in `product/metrics/raw/` or `product/support/raw/`, which git ignores. Personal Claude settings go in `.claude/settings.local.json` (gitignored).
 
 > [!WARNING]
 > **Made a project from this template?** The template ships empty `docs/` and `communication/` folders, so git still tracks them even though `.gitignore` lists them. Run this once in your new project and commit, or your plans and team messages can end up in git:
@@ -156,5 +213,6 @@ The guard fails closed: if it cannot run (for example `node` is not on your PATH
 ## Known limits
 
 - **Rate limits behind the HTTPS load balancer.** The auth limit is 5 tries per minute per IP. With `enable_lb = true`, the app may see the load balancer's IP for every user (`trust proxy` is 1 in `src/main.ts`). Then all users share one limit. Check `req.ip` on a test deploy before you turn the load balancer on. The default deploy has no load balancer and is fine.
-- **The guard is a safety net, not a sandbox.** A few odd hand-made shell commands can get past `.claude/hooks/guard.mjs` (for example turning on `shopt -s dotglob` first, so a plain `*` reaches hidden folders). Claude does not write these by accident. Where the guard cannot read a command, it blocks it: code piped into a shell, a variable or glob as the command name, unusual heredoc delimiters.
+- **The guard is a safety net, not a sandbox.** It reads shell commands, not other languages, so a command that a Python or Node script builds can get past `.claude/hooks/guard.mjs`. A few rare zsh forms pass too, like `set -4` (a plain `*` then matches hidden files) or a `for ((...))` loop without `do`. Claude does not write these by accident. Where the guard cannot read a command, it blocks it: code piped into a shell, a variable or glob as the command name, unusual heredoc delimiters.
+- **`pnpm audit`** still shows a few low and moderate warnings in development tools (`glob` and `minimatch` under jest and the Nest CLI). They never reach production. `pnpm audit --prod` must stay clean.
 - **Swagger** does not list `AUTH_PROVIDER_DISABLED` on the Google and Apple routes, or `AUTH_SOCIAL_ACCOUNT` on change-password. The API returns them as 400.

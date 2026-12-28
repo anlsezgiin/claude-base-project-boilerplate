@@ -19,7 +19,7 @@ locals {
   )
 
   # Env var → secret name (under "<name>/"). Minimal set for this boilerplate;
-  # add optional ones (ZEPTOMAIL_*, API_KEY, ...) here the same way.
+  # add optional ones (ZEPTOMAIL_*, API_KEY, SENTRY_DSN, ...) here the same way.
   runtime_secrets = {
     DATABASE_URL           = "database-url"
     REDIS_URL              = "redis-url"

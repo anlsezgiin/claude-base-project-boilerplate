@@ -30,7 +30,7 @@ const pkg = JSON.parse(read('package.json')) as {
 };
 const nvmrc = read('.nvmrc').trim();
 const engineFloor = /^>=(\d+\.\d+\.\d+)$/.exec(pkg.engines.node)?.[1] ?? '';
-const dockerfile = read('Dockerfile');
+const dockerfile = read('apps/api/Dockerfile');
 const dockerTags = [...dockerfile.matchAll(/^FROM node:(\S+)/gm)].map(
   (m) => m[1] ?? '',
 );

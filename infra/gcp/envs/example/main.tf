@@ -23,7 +23,8 @@ locals {
   # Secret env → Secret Manager refs (version defaults to "latest"). This is
   # the MINIMAL required set for this boilerplate (see .env.example) — add
   # more of the app's optional/feature-flagged vars here the same way as you
-  # adopt them (ZEPTOMAIL_*, GOOGLE_CLIENT_ID, API_KEY, FIRST_ADMIN_*, ...).
+  # adopt them (ZEPTOMAIL_*, GOOGLE_CLIENT_ID, API_KEY, FIRST_ADMIN_*,
+  # SENTRY_DSN, ...).
   runtime_secret_env = {
     DATABASE_URL           = { secret = "app-database-url" }
     REDIS_URL              = { secret = "app-redis-url" }

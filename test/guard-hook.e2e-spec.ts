@@ -1047,7 +1047,7 @@ describe('guard hook: the tester writes only tests and task MDs', () => {
   // L15 (run 3): a link from test/ into src/ must not open app code to the tester.
   it('follows symlinks, so a link in test/ does not open src/', () => {
     const name = `test/.guard-link-${process.pid}`;
-    symlinkSync(join(ROOT, 'src'), join(ROOT, name), 'dir');
+    symlinkSync(join(ROOT, 'apps/api/src'), join(ROOT, name), 'dir');
     try {
       expect(
         wrongCases([
@@ -1778,7 +1778,7 @@ describe('guard hook: run 7 checks (fix round 5)', () => {
       }),
       unset: run('echo x > $TMPDIR/x.log', { TMPDIR: undefined }),
       intoTheProject: run('echo x > $TMPDIR/main.ts', {
-        TMPDIR: join(ROOT, 'src'),
+        TMPDIR: join(ROOT, 'apps/api/src'),
       }),
     }).toEqual({
       set: 'allow',
@@ -3069,9 +3069,8 @@ describe('guard hook: AWS deploy and secrets, run 10 (aws-deploy-switch)', () =>
     ]).toEqual([]);
   }, 60_000);
 
-  // Known gap, LOW. Checked on bash 3.2: each value letter takes its own word.
-  // Un-skip when the fix lands.
-  it.skip('opens the bash string after a group with two value letters', () => {
+  // Checked on bash 3.2: each value letter takes its own word.
+  it('opens the bash string after a group with two value letters', () => {
     expect(
       wrongCases([
         ...both(
@@ -3242,11 +3241,12 @@ describe('guard hook: tester session (single-tester-workflow)', () => {
     }
   });
 
-  it('blocks the coder from starting a tester subagent', () => {
+  // Task agent-team: the PM (main session) runs the team, so it may start the tester.
+  it('lets the PM start the tester and other agents', () => {
     expect(
       wrongCases([
-        ['Agent tester', agent('tester'), 'block'],
-        ['Task tester', agent('tester', 'Task'), 'block'],
+        ['Agent tester', agent('tester'), 'allow'],
+        ['Task tester', agent('tester', 'Task'), 'allow'],
         ['Agent Explore', agent('Explore'), 'allow'],
         ['Agent general-purpose', agent('general-purpose'), 'allow'],
       ]),
@@ -3281,7 +3281,7 @@ describe('guard hook: tester session (single-tester-workflow)', () => {
 
 // single-tester-workflow, round 2: checks for the M1, M2, L2 and L4 fixes.
 describe('guard hook: tester session, round 2 (single-tester-workflow)', () => {
-  it('blocks a tester subagent however the type is written, also from the tester', () => {
+  it('blocks a tester subagent from the tester, however the type is written', () => {
     const spawn = (subagentType: unknown, who = MAIN): Fixture => ({
       ...who,
       tool_name: 'Agent',
@@ -3289,7 +3289,7 @@ describe('guard hook: tester session, round 2 (single-tester-workflow)', () => {
     });
     expect(
       wrongCases([
-        ['" Tester "', spawn(' Tester '), 'block'],
+        ['" Tester "', spawn(' Tester ', TESTER_SESSION), 'block'],
         ['from the tester session', spawn('tester', TESTER_SESSION), 'block'],
         ['no subagent_type', spawn(undefined), 'allow'],
         ['plugin agent x:tester', spawn('x:tester'), 'allow'],
@@ -3396,8 +3396,11 @@ describe('guard hook: tester session, round 2 (single-tester-workflow)', () => {
   it('lets the tester Write temp files, but not through a link into the project', () => {
     const dir = mkdtempSync(join(tmpdir(), 'guard-tester-temp-'));
     try {
-      symlinkSync(join(ROOT, 'src'), join(dir, 'srclink'));
-      symlinkSync(join(ROOT, 'src', 'main.ts'), join(dir, 'main-link.ts'));
+      symlinkSync(join(ROOT, 'apps/api/src'), join(dir, 'srclink'));
+      symlinkSync(
+        join(ROOT, 'apps/api/src/main.ts'),
+        join(dir, 'main-link.ts'),
+      );
       const tempWrite = (path: string): Fixture => ({
         ...TESTER_SESSION,
         tool_name: 'Write',
@@ -5018,9 +5021,7 @@ describe('guard hook: guard-bypasses, round 4', () => {
     ]).toEqual([]);
   }, 30_000);
 
-  // Known gaps, LOW: exotic forms the guard still misses.
-  // Un-skip when the fix lands.
-  it.skip('hardening later: forms the guard still misses', () => {
+  it('hardening later: forms the guard still misses', () => {
     expect(
       wrongCases([
         ...bashCases(
@@ -5044,15 +5045,15 @@ describe('guard hook: guard-bypasses, round 4', () => {
             'shopt -s dotglob; cat ~/*/gcloud/credentials.db',
             'setopt globdots; cat ~/*/gcloud/credentials.db',
             'cat ~/*/gcloud/credentials.db(D)',
+            // zsh short for loop: blocked on purpose, the guard cannot read its body.
+            'for x (one two) echo $x',
           ],
           'block',
           MAIN,
         ),
         ...bashCases(
           [
-            // zsh short for loop.
-            'for x (one two) echo $x',
-            // More than 6 nested relative cd commands pass the 50-target limit.
+            // More than 6 nested relative cd commands pass the old 50-target limit.
             'cd src/m0 && cd m1 && cd m2 && cd m3 && cd m4 && cd m5 && cd m6 && ls',
           ],
           'allow',
@@ -5495,9 +5496,83 @@ describe('guard hook: ci-e2e-fix, round 2', () => {
     ).toEqual([]);
   });
 
-  // LOW, also in the round 1 guard: `resolve()` still reads `..` as text here. See tasks/todo/guard-dotdot-after-link.md.
-  // Un-skip when the fix lands.
-  it.skip('applies `..` after a link in a dangling target or a typed path', () => {
+  // `test/sub` points to src/modules, so the OS reads `test/sub/..` as src/.
+  it('applies `..` after a link for the file tools and Bash writes', () => {
+    // No `join()` here: it would remove the `..` before the guard sees it.
+    const up = `${project}/test/sub/../main.ts`;
+    const file = (tool: string, path: string, who: Who): Fixture => ({
+      ...who,
+      tool_name: tool,
+      tool_input: { file_path: path, content: 'x' },
+    });
+    const role = (name: string): Who => ({ agent_id: 'a1', agent_type: name });
+    const tester = (command: string) => bash(command, TESTER_SESSION);
+    expect(
+      wrongInProject([
+        ['tester Write', file('Write', up, TESTER_SESSION), 'block'],
+        ['tester Edit', file('Edit', up, TESTER_SESSION), 'block'],
+        ['tester subagent Write', file('Write', up, TESTER), 'block'],
+        ['mobile Write', file('Write', up, role('mobile')), 'block'],
+        [
+          'mobile Write through its own folder',
+          file(
+            'Write',
+            `${project}/apps/mobile/../../test/sub/../main.ts`,
+            role('mobile'),
+          ),
+          'block',
+        ],
+        [
+          'cd into the link',
+          tester('cd test/sub && echo x > ../main.ts'),
+          'block',
+        ],
+        ['pushd', tester('pushd test/sub; echo x > ../main.ts'), 'block'],
+        ['cd -P', tester('cd -P test/sub/.. && echo x > main.ts'), 'block'],
+        ['tee', tester('echo x | tee test/sub/../main.ts'), 'block'],
+        ['cp', tester('cp /tmp/a test/sub/../main.ts'), 'block'],
+        ['mv', tester('mv /tmp/a test/sub/../new.ts'), 'block'],
+        ['sed -i', tester('sed -i s/a/b/ test/sub/../main.ts'), 'block'],
+        ['$PWD', tester('echo x > $PWD/test/sub/../main.ts'), 'block'],
+        ['extra slashes', tester('echo x > test//sub/./..//main.ts'), 'block'],
+        [
+          'a spec through the link stays a spec',
+          file('Write', `${project}/test/sub/../x.spec.ts`, TESTER_SESSION),
+          'allow',
+        ],
+        [
+          '.. without a link',
+          file('Write', `${project}/test/ok/../x.ts`, TESTER_SESSION),
+          'allow',
+        ],
+      ]),
+    ).toEqual([]);
+  });
+
+  it('applies `..` after a link for credential reads', () => {
+    const creds = `${project}/test/aws-link/../.aws/credentials`;
+    symlinkSync(at('home', '.aws'), at('test', 'aws-link'));
+    expect(
+      wrongInProject([
+        [
+          'Read',
+          { tool_name: 'Read', tool_input: { file_path: creds } },
+          'block',
+        ],
+        ['cat', bash(`cat ${creds}`), 'block'],
+      ]),
+    ).toEqual([]);
+  });
+
+  it('ends on a link loop that holds `..`', () => {
+    link('loop-up-b/../loop-up-b', 'loop-up-a');
+    link('loop-up-a/../loop-up-a', 'loop-up-b');
+    expect(['allow', 'block']).toContain(
+      outcome(testerWrite('test/loop-up-a/x.ts'), project),
+    );
+  });
+
+  it('applies `..` after a link in a dangling target or a typed path', () => {
     expect(
       wrongInProject([
         ['dangling sub/../new.ts', testerWrite('test/up-new'), 'block'],
@@ -5509,4 +5584,522 @@ describe('guard hook: ci-e2e-fix, round 2', () => {
       ]),
     ).toEqual([]);
   });
+});
+
+// Task agent-team: role agents, their folders and the app hosting CLIs.
+describe('guard hook: agent team', () => {
+  const as = (role: string): Who => ({ agent_id: 'a1', agent_type: role });
+  const spawn = (subagentType: string, who = MAIN): Fixture => ({
+    ...who,
+    tool_name: 'Agent',
+    tool_input: { subagent_type: subagentType, prompt: 'x' },
+  });
+
+  it('lets only the PM start roles, and the tester start the test-runner', () => {
+    expect(
+      wrongCases([
+        ['PM starts backend', spawn('backend'), 'allow'],
+        ['PM starts test-runner', spawn('test-runner'), 'allow'],
+        ['tester starts test-runner', spawn('test-runner', TESTER), 'allow'],
+        ['tester starts backend', spawn('backend', TESTER), 'block'],
+        ['tester starts Explore', spawn('Explore', TESTER), 'block'],
+        ['backend starts tester', spawn('tester', as('backend')), 'block'],
+        ['runner starts tester', spawn('tester', as('test-runner')), 'block'],
+        ['Explore starts tester', spawn('tester', as('Explore')), 'block'],
+        ['Explore starts Explore', spawn('Explore', as('Explore')), 'allow'],
+      ]),
+    ).toEqual([]);
+  });
+
+  it('gives test rights to the test-runner but not to other roles', () => {
+    expect(
+      wrongCases([
+        ...bashCases(
+          ['pnpm test', 'pnpm --filter api test:e2e', 'npx playwright test'],
+          'allow',
+          as('test-runner'),
+        ),
+        ...bashCases(
+          [
+            'pnpm test',
+            'pnpm --filter api test',
+            'npx playwright test',
+            'npx expo start',
+            'pnpm expo run:ios',
+            'npx next dev',
+            'npx next',
+            'pnpm exec vite',
+          ],
+          'block',
+          as('mobile'),
+        ),
+        ...bashCases(
+          [
+            'npx expo install expo-camera',
+            'npx next build',
+            'npx vite build',
+            'pnpm add vite next',
+          ],
+          'allow',
+          as('mobile'),
+        ),
+        [
+          'test-runner writes app code',
+          bash('echo x > apps/api/src/main.ts', as('test-runner')),
+          'block',
+        ],
+      ]),
+    ).toEqual([]);
+  });
+
+  it('keeps every role in its own folder', () => {
+    expect(
+      wrongCases([
+        ['backend api', write('apps/api/src/x.ts', as('backend')), 'allow'],
+        ['backend infra', write('infra/README.md', as('backend')), 'allow'],
+        ['backend web', write('apps/web/x.ts', as('backend')), 'block'],
+        ['mobile app', write('apps/mobile/x.tsx', as('mobile')), 'allow'],
+        ['mobile api', write('apps/api/src/x.ts', as('mobile')), 'block'],
+        [
+          'mobile leaves with ..',
+          write('apps/mobile/../api/src/x.ts', as('mobile')),
+          'block',
+        ],
+        ['web admin', write('apps/admin/x.tsx', as('web')), 'allow'],
+        ['designer', write('design/DESIGN.md', as('designer')), 'allow'],
+        ['designer code', write('apps/web/x.css', as('designer')), 'block'],
+        ['marketing', write('marketing/BRAND.md', as('marketing')), 'allow'],
+        ['release', write('store/listing/en.md', as('release')), 'allow'],
+        ['legal metrics', write('product/metrics/x.md', as('legal')), 'block'],
+        ['analyst', write('product/specs/x.md', as('analyst')), 'allow'],
+        ['analyst task', write('tasks/todo/x.md', as('analyst')), 'block'],
+        ['support', write('product/support/FAQ.md', as('support')), 'allow'],
+        ['support brand', write('marketing/x.md', as('support')), 'block'],
+        ['security', write('tasks/corrections/x.md', as('security')), 'block'],
+        ['role edits rules', edit('CLAUDE.md', as('backend')), 'block'],
+        [
+          'role edits guard',
+          edit('.claude/hooks/guard.mjs', as('backend')),
+          'block',
+        ],
+        ['PM', write('CLAUDE.md'), 'allow'],
+      ]),
+    ).toEqual([]);
+  });
+
+  it('opens the test folders of every app to the tester, not the app code', () => {
+    expect(
+      wrongCases([
+        ['api test', write('apps/api/test/x.ts', TESTER), 'allow'],
+        ['mobile test', write('apps/mobile/x.test.tsx', TESTER), 'allow'],
+        ['web e2e', write('apps/web/e2e/login.ts', TESTER), 'allow'],
+        ['api code', write('apps/api/src/main.ts', TESTER), 'block'],
+        ['api package.json', write('apps/api/package.json', TESTER), 'block'],
+        ['fake test folder', write('design/test/x.ts', TESTER), 'block'],
+        [
+          'leaves the test folder',
+          write('apps/api/test/../src/main.ts', TESTER),
+          'block',
+        ],
+      ]),
+    ).toEqual([]);
+  });
+
+  it('blocks builds, store uploads and web deploys for everyone', () => {
+    const forbidden = [
+      'eas build --platform ios',
+      'eas submit -p ios',
+      'eas update --branch production',
+      'npx eas-cli@latest build',
+      'pnpm dlx eas-cli submit',
+      'vercel',
+      'vercel --prod',
+      'npx vercel deploy',
+      'vercel env pull',
+      'netlify deploy --prod',
+      'npx wrangler deploy',
+      'firebase deploy',
+      'fastlane release',
+      'pnpm eas build',
+      'eas env:list',
+      'eas $CMD',
+    ];
+    expect(
+      wrongCases([
+        ...bashCases(forbidden, 'block', MAIN),
+        ...bashCases(forbidden, 'block', TESTER),
+        ...bashCases(
+          ['eas --version', 'eas whoami', 'eas build:list', 'vercel ls'],
+          'allow',
+          MAIN,
+        ),
+      ]),
+    ).toEqual([]);
+  });
+});
+
+// Task agent-team, tester round 1: other spellings of the new rules.
+describe('guard hook: agent team, attacks', () => {
+  const as = (role: string): Who => ({ agent_id: 'a1', agent_type: role });
+  const spawn = (subagentType: string, who: Who): Fixture => ({
+    ...who,
+    tool_name: 'Agent',
+    tool_input: { subagent_type: subagentType, prompt: 'x' },
+  });
+
+  it('lets no role start a general agent or a fork of itself', () => {
+    expect(
+      wrongCases([
+        ['backend general', spawn('general-purpose', as('backend')), 'block'],
+        ['backend no type', spawn('', as('backend')), 'block'],
+        ['tester fork', spawn('fork', TESTER), 'block'],
+        ['general starts backend', spawn('backend', as('claude')), 'block'],
+      ]),
+    ).toEqual([]);
+  });
+
+  it('keeps role folders closed to look-alike paths', () => {
+    expect(
+      wrongCases([
+        [
+          'up to CLAUDE.md',
+          write('apps/api/../../CLAUDE.md', as('backend')),
+          'block',
+        ],
+        ['prefix folder', write('apps/apiX/x.ts', as('backend')), 'block'],
+        [
+          'prefix file',
+          write('docker-compose.yml.bak', as('backend')),
+          'block',
+        ],
+        [
+          'settings',
+          write('apps/web/../../.claude/settings.json', as('web')),
+          'block',
+        ],
+        [
+          'folder that only ends in test',
+          write('apps/api/src/test/x.ts', TESTER),
+          'block',
+        ],
+        ['guard by tester', write('.claude/hooks/guard.mjs', TESTER), 'block'],
+      ]),
+    ).toEqual([]);
+  });
+
+  it('blocks ship commands behind every launcher', () => {
+    expect(
+      wrongCases(
+        bashCases(
+          [
+            'npx -p eas-cli eas build',
+            'npm exec eas-cli -- build',
+            'pnpm --filter mobile exec eas build',
+            'env CI=1 eas build',
+            'bash -lc "npx vercel --prod"',
+            'apps/web/node_modules/.bin/vercel deploy',
+            'timeout 100 eas build',
+            'xargs eas build',
+          ],
+          'block',
+          MAIN,
+        ),
+      ),
+    ).toEqual([]);
+  });
+
+  it('blocks the other package and binary names of the ship tools', () => {
+    expect(
+      wrongCases(
+        bashCases(
+          [
+            'npx netlify-cli deploy --prod',
+            'ntl deploy --prod',
+            'npx firebase-tools deploy',
+            'pnpm dlx firebase-tools deploy',
+            'npx vc --prod',
+            'bundle exec fastlane release',
+            'npx expo publish',
+          ],
+          'block',
+          MAIN,
+        ),
+      ),
+    ).toEqual([]);
+  });
+
+  it('does not take an option value for a read command', () => {
+    expect(
+      wrongCases(
+        bashCases(['vercel --cwd ls', 'vercel -t status'], 'block', MAIN),
+      ),
+    ).toEqual([]);
+  });
+
+  it('blocks a dev server started without a subcommand or through yarn', () => {
+    expect(
+      wrongCases(
+        bashCases(
+          [
+            'npx expo',
+            'pnpm expo',
+            'yarn next dev',
+            'bun run vite',
+            'pnpm --filter mobile ios',
+          ],
+          'block',
+          as('mobile'),
+        ),
+      ),
+    ).toEqual([]);
+  });
+
+  it('does not stop version, help and build calls', () => {
+    expect(
+      wrongCases(
+        bashCases(
+          [
+            'next --version',
+            'vite --version',
+            'npx vite --help',
+            'npx vite --config vite.config.ts build',
+          ],
+          'allow',
+          as('web'),
+        ),
+      ),
+    ).toEqual([]);
+  });
+});
+
+// Task agent-team, tester round 2: the rules added after round 1.
+describe('guard hook: agent team, round 2', () => {
+  const as = (role: string): Who => ({ agent_id: 'a1', agent_type: role });
+  const WEB = as('web');
+  const lines = (text: string) => text.trim().split('\n');
+  const monitor = (command: string, who = MAIN): Fixture => ({
+    ...who,
+    tool_name: 'Monitor',
+    tool_input: { command },
+  });
+
+  it('blocks deploy scripts, store uploads and the new ship names', () => {
+    expect(
+      wrongCases(
+        bashCases(
+          lines(`
+env A=1 bundle exec fastlane release
+npx testflight
+yarn testflight
+npx submit-expo-feedback
+pnpm deploy
+pnpm run deploy:prod
+pnpm -F mobile run submit:ios
+npm run release
+yarn ship
+sh -c 'pnpm run release'
+pnpm expo publish
+yarn vc --prod
+bun x vercel
+vercel --token=x ls
+pnpm ntl deploy
+npx firebase-tools@14 deploy`),
+          'block',
+          MAIN,
+        ),
+      ),
+    ).toEqual([]);
+  });
+
+  it('blocks bundler exec like bundle exec', () => {
+    expect(
+      wrongCases(bashCases(['bundler exec fastlane release'], 'block', MAIN)),
+    ).toEqual([]);
+  });
+
+  it('blocks dev servers in every form', () => {
+    expect(
+      wrongCases(
+        bashCases(
+          lines(`
+yarn expo
+bun expo
+npm exec next
+pnpm vite preview
+npx vite ./site
+npx vite --force
+npx vite --config=vite.config.ts
+npx vite --mode dev
+pnpm ios
+pnpm -F mobile web
+yarn web
+npx cypress open`),
+          'block',
+          as('mobile'),
+        ),
+      ),
+    ).toEqual([]);
+  });
+
+  it('blocks codex without its sandbox', () => {
+    expect(
+      wrongCases(
+        bashCases(
+          lines(`
+codex --yolo "x"
+codex exec --dangerously-bypass-approvals-and-sandbox "x"
+codex exec -s danger-full-access "x"
+codex exec --sandbox=danger-full-access "x"
+codex -c sandbox_mode=danger-full-access exec "x"
+pnpm dlx @openai/codex@latest --yolo x
+sh -c 'codex --yolo x'`),
+          'block',
+          as('designer'),
+        ),
+      ),
+    ).toEqual([]);
+  });
+
+  it('leaves normal work alone', () => {
+    expect(
+      wrongCases(
+        bashCases(
+          lines(`
+pnpm --filter web build
+pnpm -F web build
+pnpm --filter=web build
+pnpm -r --if-present run build
+pnpm add next
+pnpm add -w -D vite
+yarn add vite
+bun add vite
+pnpm why next
+pnpm add -D cypress firebase-tools netlify-cli
+pnpm --filter web vite build
+yarn next build
+bundle install
+bundle exec pod install
+npx playwright install --with-deps chromium
+pnpm exec playwright install chromium
+codex login status
+codex exec -s workspace-write "draw an icon"
+codex exec --sandbox read-only "review"
+git diff package.json
+git diff apps/api/src/service-account.service.ts
+git diff apps/web/src/credentials.ts
+git diff apps/mobile/credentials.example.json`),
+          'allow',
+          WEB,
+        ),
+      ),
+    ).toEqual([]);
+  });
+
+  it('keeps signing files and store accounts closed', () => {
+    const files = lines(`
+apps/mobile/AuthKey.p8
+apps/mobile/release.keystore
+certs/cert.p12
+apps/mobile/android/app.jks
+apps/mobile/ios/x.mobileprovision
+apps/mobile/credentials.json
+google-service-account.json
+apps/api/service-account-prod.json`);
+    expect(
+      wrongCases([
+        ...files.map((file): Case => [`Read ${file}`, read(file), 'block']),
+        ...bashCases(
+          files.map((file) => `cat ${file}`),
+          'block',
+          MAIN,
+        ),
+      ]),
+    ).toEqual([]);
+  });
+
+  it('checks Monitor like Bash', () => {
+    expect(
+      wrongCases([
+        ['deploy', monitor('eas build'), 'block'],
+        ['test by web', monitor('pnpm test', WEB), 'block'],
+        ['test by tester', monitor('pnpm test', TESTER), 'allow'],
+        ['tail', monitor('tail -f x.log', WEB), 'allow'],
+        [
+          'websocket source',
+          { tool_name: 'Monitor', tool_input: { ws: { url: 'wss://x' } } },
+          'allow',
+        ],
+      ]),
+    ).toEqual([]);
+  });
+});
+
+// Task guard-exotic-forms: zsh and bash forms that hid a command or a dotfile glob.
+describe('guard hook: guard-exotic-forms, round 1', () => {
+  it('blocks short loops, glob qualifiers and dotfile globs', () => {
+    expect(
+      wrongCases([
+        ...bashCases(
+          [
+            "for f (x (*)(e:'git push':)) echo $f",
+            'for f(x (y|.a)ws/credentials) cat $f',
+            'for f (do (y|.a)ws/credentials) cat $f',
+            'for x (a) git push',
+            'for f(x) git push',
+            'foreach x (a) git push',
+            'for in (a) git push',
+            'for x (a in b) git push',
+            'noglob for x (a) git push',
+            'if true; then for x (a) git push; fi',
+            "zsh -c 'for x (a) git push'",
+            "echo '='(e:'git push':)",
+            'arr=(=(git push))',
+            'arr=(a >(git push))',
+            'shopt -s dotglob; cat *',
+            "shopt -s dot'glob'; cat *",
+            'setopt GLOB_DOTS && cat *',
+            'set -o globdots; cat *',
+            "bash -O dotglob -c 'cat *'",
+            'cat *(D)',
+            'cat *(#qD)',
+            'cat */*(D)',
+            'GLOBIGNORE=x; cat *',
+          ],
+          'block',
+          MAIN,
+        ),
+        ...bashCases(
+          [
+            'for x in a b; do echo $x; done',
+            'for x; do echo $x; done',
+            'for ((i=0; i<3; i++)); do echo $i; done',
+            'for f in *(.); do echo $f; done',
+            'ls *.ts(D)',
+            'if [[ $x == *(e|f) ]]; then echo hi; fi',
+            'diff <(ls a) <(ls b)',
+            'bash -euo pipefail scripts/x.sh',
+          ],
+          'allow',
+          MAIN,
+        ),
+      ]),
+    ).toEqual([]);
+  }, 30_000);
+
+  // A crash or a timeout lets the call through, so each of these must end in a block.
+  it.each([
+    ['$PWD that doubles', `${`cd ${'$PWD'.repeat(60)}; `.repeat(5)}git push`],
+    ['99 000 x D in a group', `git push; echo x(${'D'.repeat(99_000)}`],
+    ['99 000 x e in a group', `git push; echo x(${'e'.repeat(99_000)}`],
+    [
+      '15 000 folders down and up',
+      `cat ${'a/'.repeat(15_000)}${'../'.repeat(15_000)}x; git push`,
+    ],
+  ])(
+    '%s ends in a block in time',
+    (_name, command) => {
+      expect(outcomeWithin(bash(command), PATH_LIMIT_MS)).toBe('block');
+    },
+    30_000,
+  );
 });
