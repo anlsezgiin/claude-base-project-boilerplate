@@ -12,6 +12,7 @@ import {
   configureVersioning,
 } from './modules/shared/common/config/app-versioning';
 import { HttpExceptionFilter } from './modules/shared/common/filters/http-exception.filter';
+import { formatError } from './modules/shared/error-tracking/describe-error.util';
 import {
   flushErrorTracking,
   isErrorTrackingOn,
@@ -90,7 +91,7 @@ function resolveCorsOrigin(
 }
 
 bootstrap().catch(async (err: unknown) => {
-  console.error('Application failed to start:', err);
+  console.error('Application failed to start:', formatError(err));
   reportError(err);
   await flushErrorTracking();
   process.exit(1);

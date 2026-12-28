@@ -30,5 +30,40 @@ services:
       timeout: 5s
       retries: 5
 
+  # Only for the e2e tests: `docker compose up -d --wait db-e2e redis-e2e`. Own ports and passwords, data in memory only.
+  db-e2e:
+    image: postgres:17-alpine
+    profiles: [e2e]
+    ports:
+      - "127.0.0.1:${E2E_PG_PORT:-55432}:5432"
+    environment:
+      POSTGRES_USER: e2e
+      POSTGRES_PASSWORD: e2e
+      POSTGRES_DB: e2e
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: the first-start setup server only listens on the socket, so it does not count as ready.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U e2e -d e2e"]
+      interval: 1s
+      timeout: 5s
+      retries: 30
+
+  redis-e2e:
+    image: redis:7.2-alpine
+    profiles: [e2e]
+    # No snapshots, no append-only file.
+    command: ["redis-server", "--requirepass", "e2e", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:${E2E_REDIS_PORT:-56379}:6379"
+    tmpfs:
+      - /data
+    healthcheck:
+      # redis-cli exits 0 on NOAUTH too, so look for the PONG.
+      test: ["CMD-SHELL", "redis-cli -a e2e --no-auth-warning ping | grep -q PONG"]
+      interval: 1s
+      timeout: 5s
+      retries: 30
+
 volumes:
   pgdata:

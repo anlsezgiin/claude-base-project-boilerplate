@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Pool } from 'pg';
+import { formatError } from './modules/shared/error-tracking/describe-error.util';
 import {
   flushErrorTracking,
   reportError,
@@ -57,7 +58,7 @@ async function main(): Promise<void> {
 
 main().catch(async (err: unknown) => {
   // eslint-disable-next-line no-console
-  console.error('[migrate] failed', err);
+  console.error('[migrate] failed', formatError(err));
   reportError(err);
   await flushErrorTracking();
   process.exit(1);

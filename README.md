@@ -104,9 +104,11 @@ Run them in the repo root. `build`, `lint`, `format` and `test` run for every ap
 | `pnpm --filter api start:prod` | Run the API build |
 | `pnpm lint` / `pnpm lint:check` | Oxlint (fix / check) + project rules ([`check-rules.mjs`](apps/api/scripts/check-rules.mjs)) |
 | `pnpm format` / `pnpm format:check` | Oxfmt |
-| `pnpm test` / `pnpm test:e2e` | Jest unit / repo tests + e2e (needs `docker compose up -d`) |
+| `pnpm test` / `pnpm test:e2e` | Jest unit / repo tests + e2e (needs `docker compose up -d --wait db-e2e redis-e2e`) |
 | `pnpm test:repo` / `pnpm --filter api test:cov` | Repo tests only / API coverage |
 | `pnpm db:generate` / `db:migrate` / `db:push` / `db:studio` | Drizzle migrations and tools |
+
+**e2e on other ports:** set `E2E_PG_PORT` and `E2E_REDIS_PORT` for Docker, and `E2E_PG_URL` and `E2E_REDIS_URL` for the tests.
 
 **Project rules** (`pnpm lint:check`): one class per `*.dto.ts`, one enum per file in an `enums/` folder, no `any`, no `as unknown as`, no `as never`, no `Promise<any|unknown>`, no database access in a `*.service.ts`.
 

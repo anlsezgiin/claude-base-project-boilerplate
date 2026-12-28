@@ -5,6 +5,7 @@ import {
   DEFAULT_QUEUE_CONCURRENCY,
   QUEUE_NAMES,
 } from '../../queue/constants/queue.constants';
+import { describeError } from '../../../shared/error-tracking/describe-error.util';
 import { reportFailedJob } from '../../../shared/error-tracking/error-tracking';
 import { RedisService } from '../../../shared/redis/redis.service';
 import { MailService } from '../mail.service';
@@ -73,17 +74,23 @@ export class MailProcessor extends WorkerHost implements OnApplicationShutdown {
     await this.worker.close();
   }
 
+  /** Without a listener BullMQ prints the raw error to the console. */
+  @OnWorkerEvent('error')
+  onError(err: Error): void {
+    this.logger.error(`Mail worker error: ${describeError(err).message}`);
+  }
+
   @OnWorkerEvent('failed')
   onFailed(job: Job<MailJob> | undefined, err: Error): void {
     reportFailedJob(err, QUEUE_NAMES.MAIL, job);
     // BullMQ passes no job when a stalled job was already removed.
     if (!job) {
-      this.logger.error(`Mail worker failure: ${err.message}`);
+      this.logger.error(`Mail worker failure: ${describeError(err).message}`);
       return;
     }
     const attempts = job.opts.attempts ?? 1;
     this.logger.error(
-      `Mail job ${job.id} (${job.data.template}) failed (attempt ${job.attemptsMade}/${attempts}): ${err.message}`,
+      `Mail job ${job.id} (${job.data.template}) failed (attempt ${job.attemptsMade}/${attempts}): ${describeError(err).message}`,
     );
   }
 }

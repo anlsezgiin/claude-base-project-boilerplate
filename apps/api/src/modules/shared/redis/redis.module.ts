@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
+import { logErrorsOf } from '../error-tracking/log-errors.util';
 import { REDIS_CLIENT } from './redis.tokens';
 import { RedisService } from './redis.service';
 
@@ -26,7 +27,7 @@ class RedisLifecycle implements OnModuleDestroy {
       provide: REDIS_CLIENT,
       inject: [ConfigService],
       useFactory: (config: ConfigService): Redis =>
-        new Redis(config.getOrThrow<string>('REDIS_URL')),
+        logErrorsOf(new Redis(config.getOrThrow<string>('REDIS_URL')), 'Redis'),
     },
     RedisService,
     RedisLifecycle,

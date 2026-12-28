@@ -25,7 +25,7 @@ function redisUrlToOptions(url: string): RedisOptions {
 
 /**
  * Global BullMQ setup with its own Redis connection, so blocking queue commands
- * never slow the cache. Feature modules only call `BullModule.registerQueue()`.
+ * never slow the cache. Feature modules only call `registerQueue()`.
  */
 @Global()
 @Module({

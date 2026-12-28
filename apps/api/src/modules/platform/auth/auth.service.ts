@@ -12,6 +12,7 @@ import type * as jwt from 'jsonwebtoken';
 import { UserRepository } from '../../shared/database/repositories/user.repository';
 import { MailQueueService } from '../mail/queue/mail-queue.service';
 import { RedisService } from '../../shared/redis/redis.service';
+import { describeError } from '../../shared/error-tracking/describe-error.util';
 import { generateOtpCode } from '../../shared/common/utils/otp.util';
 import { DomainException } from '../../shared/common/errors/domain.exception';
 import { AuthErrorCode } from '../../shared/common/errors/enums/auth-error-code.enum';
@@ -198,10 +199,8 @@ export class AuthService {
         code,
       });
     } catch (error) {
-      this.logger.error(
-        'Mail sending failed',
-        error instanceof Error ? error.stack : undefined,
-      );
+      const { message, stack } = describeError(error);
+      this.logger.error(`Mail sending failed: ${message}`, stack);
     }
   }
 
@@ -303,10 +302,8 @@ export class AuthService {
         code: otp,
       });
     } catch (error) {
-      this.logger.error(
-        'Verification mail failed',
-        error instanceof Error ? error.stack : undefined,
-      );
+      const { message, stack } = describeError(error);
+      this.logger.error(`Verification mail failed: ${message}`, stack);
     }
     return this.toOtpSession(sessionToken, ttl, otp);
   }

@@ -10,6 +10,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from './schema';
 import { getDatabaseUrl } from '../common/config/database.config';
+import { describeError } from '../error-tracking/describe-error.util';
 import { DATABASE_TOKENS } from './database.tokens';
 import type { DrizzleDB } from './database.types';
 
@@ -28,12 +29,13 @@ const poolLogger = new Logger('DatabasePool');
           max: 10,
           idleTimeoutMillis: 30000,
         });
-        pool.on('error', (err) =>
+        pool.on('error', (err) => {
+          const { message, stack } = describeError(err);
           poolLogger.error(
-            'Unexpected error on idle client',
-            err instanceof Error ? err.stack : String(err),
-          ),
-        );
+            `Unexpected error on idle client: ${message}`,
+            stack,
+          );
+        });
         return {
           db: drizzle({ client: pool, schema }),
           pool,

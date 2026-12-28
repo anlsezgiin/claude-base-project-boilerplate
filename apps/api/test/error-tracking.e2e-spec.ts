@@ -1,5 +1,5 @@
 // Error tracking against a local fake Sentry that keeps the raw request bodies. The real Sentry is never contacted.
-// The queue and shutdown tests need Redis (`docker compose up -d`); E2E_REDIS_URL overrides the address.
+// Needs its own Postgres and Redis (`docker compose up -d --wait db-e2e redis-e2e`); see e2e-env.ts.
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -13,10 +13,15 @@ import { createServer as createNetServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import {
+  E2E_PG_URL,
+  E2E_REDIS_URL as REDIS_URL,
+  assertOwnPostgres,
+  assertOwnRedis,
+} from './e2e-env';
 
 const API_DIR = resolve(__dirname, '..');
 const RUN = `${Date.now().toString(36)}${randomBytes(3).toString('hex')}`;
-const REDIS_URL = process.env.E2E_REDIS_URL ?? 'redis://localhost:6379/15';
 
 interface FakeServer {
   url: string;
@@ -124,6 +129,8 @@ let sentry: FakeServer;
 let blackhole: FakeServer;
 
 beforeAll(async () => {
+  await assertOwnRedis();
+  await assertOwnPostgres();
   emptyDir = mkdtempSync(join(tmpdir(), 'error-tracking-'));
   sentry = await serve();
   blackhole = await serve(() => undefined);
@@ -157,9 +164,7 @@ describe('what reaches Sentry', () => {
   it('sends a real Drizzle and pg error with frames and without the value', async () => {
     const result = await run('pg', {
       SENTRY_DSN: dsnOf(sentry),
-      PG_URL:
-        process.env.E2E_PG_URL ??
-        'postgres://postgres:postgres@localhost:5432/postgres',
+      PG_URL: E2E_PG_URL,
     });
     expect(result.output).toBe('');
     expect(events(sentry)).toHaveLength(1);
@@ -202,6 +207,60 @@ describe('what reaches Sentry', () => {
     const result = await run('frozen', { SENTRY_DSN: sentry.url });
     expect(result.code).toBe(0);
     expect(sentry.bodies).toEqual([]);
+  });
+});
+
+describe('uncaught errors', () => {
+  const MODES = [
+    'uncaught',
+    'rejection',
+    'rejection-string',
+    'rejection-object',
+    'query',
+    'query-rejection',
+  ];
+
+  /** Safe text and exit code 1. A plain message stays in the server log, values do not. */
+  const expectSafeExit = (result: Child) => {
+    expect(result.code).toBe(1);
+    expect(result.output).toContain('Uncaught error:');
+    expect(result.output).not.toMatch(
+      /mail\.example|detail-secret|rejected-secret-string/i,
+    );
+  };
+
+  it.each(MODES)('%s: safe text and one fatal event', async (mode) => {
+    const result = await run(mode, { SENTRY_DSN: dsnOf(sentry) });
+    expectSafeExit(result);
+    expect(events(sentry)).toHaveLength(1);
+    expect(events(sentry)[0]).toContain('"level":"fatal"');
+    expect(events(sentry)[0]).toContain('"handled":false');
+    expect(sentry.bodies.join()).not.toMatch(/secret|mail\.example/i);
+  });
+
+  it.each(MODES)('%s without a DSN: safe text, exit 1', async (mode) => {
+    const result = await run(mode, { SENTRY_DSN: '' });
+    expectSafeExit(result);
+    expect(sentry.bodies).toEqual([]);
+  });
+
+  it('keeps SQL, code and frames of a failed query on stderr', async () => {
+    const result = await run('query', { SENTRY_DSN: '' });
+    expect(result.output).toContain('select 1 where email = $1');
+    expect(result.output).toContain('database error 23505');
+    expect(result.output).toContain('error-child.ts');
+  });
+
+  it('two crashes in a row with a dead Sentry still end', async () => {
+    const result = await run('twice', { SENTRY_DSN: dsnOf(blackhole) });
+    expectSafeExit(result);
+    expect(result.ms).toBeLessThan(15_000);
+  }, 30_000);
+
+  it('two crashes in a row: one fatal event, for the first', async () => {
+    const result = await run('twice', { SENTRY_DSN: dsnOf(sentry) });
+    expectSafeExit(result);
+    expect(events(sentry)).toHaveLength(1);
   });
 });
 

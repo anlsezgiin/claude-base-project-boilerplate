@@ -236,3 +236,40 @@ describe('frames built from the error itself', () => {
     expect(sent(error)).not.toContain(EMAIL);
   });
 });
+
+/** The handler is module state, so this runs one time and in order. */
+describe('the crash handler when the Sentry flush never ends', () => {
+  it('reports the first crash only and ends the process after 2.5 s', () => {
+    jest.useFakeTimers();
+    const listen = jest.spyOn(process, 'on').mockReturnValue(process);
+    const exit = jest
+      .spyOn(process, 'exit')
+      .mockImplementation(() => undefined as never);
+    const print = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const before = process.exitCode;
+    jest.mocked(isEnabled).mockReturnValue(true);
+    jest.mocked(flush).mockReturnValue(new Promise<boolean>(() => {}));
+
+    initErrorTracking();
+    const crash = listen.mock.calls.find(
+      ([event]) => event === 'uncaughtException',
+    )?.[1] as (error: unknown) => void;
+    crash(new Error('first'));
+    crash(new Error('second'));
+    const exitCode = process.exitCode;
+    process.exitCode = before;
+
+    expect(exitCode).toBe(1);
+    expect(captureException).toHaveBeenCalledTimes(1);
+    expect(flush).toHaveBeenCalledTimes(1);
+    expect(print).toHaveBeenCalledTimes(2);
+    jest.advanceTimersByTime(2499);
+    expect(exit).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
+    expect(exit).toHaveBeenCalledWith(1);
+
+    jest.mocked(isEnabled).mockReturnValue(false);
+    jest.restoreAllMocks();
+    jest.useRealTimers();
+  });
+});

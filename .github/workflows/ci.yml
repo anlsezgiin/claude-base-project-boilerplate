@@ -37,32 +37,9 @@ jobs:
       - run: pnpm build
       - run: pnpm test
 
-  # e2e needs real Postgres and Redis, same versions as docker-compose.yml.
+  # e2e needs real Postgres and Redis: the db-e2e and redis-e2e services from docker-compose.yml.
   e2e:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: app
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      redis:
-        image: redis:7.2-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -71,4 +48,5 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: docker compose up -d --wait db-e2e redis-e2e
       - run: pnpm test:e2e

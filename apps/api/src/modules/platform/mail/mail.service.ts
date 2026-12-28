@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SendMailClient } from 'zeptomail';
+import { describeError } from '../../shared/error-tracking/describe-error.util';
 import { getVerifyEmailTemplate } from './templates/verify-email-template';
 import { getPasswordResetTemplate } from './templates/password-reset-template';
 
@@ -58,10 +59,8 @@ export class MailService {
       // No address in the logs: it is personal data.
       this.logger.log(`Mail sent: "${subject}"`);
     } catch (error) {
-      this.logger.error(
-        `Failed to send "${subject}"`,
-        error instanceof Error ? error.stack : undefined,
-      );
+      const { message, stack } = describeError(error);
+      this.logger.error(`Failed to send "${subject}": ${message}`, stack);
       throw new Error('Failed to send email');
     }
   }

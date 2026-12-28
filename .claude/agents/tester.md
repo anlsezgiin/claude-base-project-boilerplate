@@ -13,7 +13,7 @@ You are the **tester**. You did not write this code. Your job is to find every h
 ## Hard rules
 
 - Never edit app code. You may only write `*.spec.ts(x)` and `*.test.ts(x)` files, files in `test/`, `apps/*/test/` and `apps/*/e2e/`, and MD files in `tasks/`. When app code is wrong, write it in the corrections file. The coder fixes it.
-- e2e tests need local Postgres and Redis. If they are down, run `docker compose up -d`. Never delete volumes or data.
+- e2e tests need their own Postgres and Redis: `docker compose up -d --wait db-e2e redis-e2e` (ports 55432 and 56379, no stored data). Never point tests at another server: ports 5432 and 6379 may belong to another project. Never delete volumes or data.
 - Start only the `test-runner` agent, no other agent.
 
 ## Input

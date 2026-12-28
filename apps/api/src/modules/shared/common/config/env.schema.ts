@@ -2,6 +2,17 @@ import { z } from 'zod';
 
 const optionalNumber = z.coerce.number().int().positive().optional();
 
+/** Checked here, because `new URL()` and the Redis client print a bad URL with its password. */
+function isRedisUrl(value: string): boolean {
+  try {
+    const { username, password } = new URL(value);
+    decodeURIComponent(username + password);
+    return /^rediss?:\/\//i.test(value);
+  } catch {
+    return false;
+  }
+}
+
 // Unknown keys pass through, so webhooks can read their own env vars by name.
 export const envSchema = z
   .looseObject({
@@ -20,7 +31,13 @@ export const envSchema = z
     DATABASE_PASSWORD: z.string().default(''),
     DATABASE_NAME: z.string().default('app'),
 
-    REDIS_URL: z.string().default('redis://localhost:6379'),
+    REDIS_URL: z
+      .string()
+      .refine(isRedisUrl, {
+        message:
+          'must be a valid redis:// or rediss:// URL, with special characters in the password percent-encoded',
+      })
+      .default('redis://localhost:6379'),
 
     JWT_SECRET: z.string().min(1).default('secret'),
     JWT_EXPIRATION: z.string().default('15m'),

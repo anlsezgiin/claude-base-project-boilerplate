@@ -1,13 +1,17 @@
-// Needs local Postgres + Redis (`docker compose up -d`). Uses its own DB (`app_e2e`) and Redis DB 15.
+// Needs its own Postgres and Redis (`docker compose up -d --wait db-e2e redis-e2e`); see e2e-env.ts.
 import { randomBytes, randomUUID } from 'node:crypto';
+import {
+  E2E_PG_URL,
+  E2E_REDIS_URL,
+  assertOwnPostgres,
+  assertOwnRedis,
+} from './e2e-env';
 
 const RUN = `${Date.now().toString(36)}${randomBytes(3).toString('hex')}`;
-const E2E_DB = 'app_e2e';
-const PG_ADMIN_URL = 'postgres://postgres:postgres@localhost:5432/postgres';
 
 process.env.NODE_ENV = 'test';
-process.env.DATABASE_URL = `postgres://postgres:postgres@localhost:5432/${E2E_DB}`;
-process.env.REDIS_URL = 'redis://localhost:6379/15';
+process.env.DATABASE_URL = E2E_PG_URL;
+process.env.REDIS_URL = E2E_REDIS_URL;
 process.env.JWT_SECRET = 'e2e-jwt-secret-0123456789-abcdefghij';
 process.env.JWT_EXPIRATION = '15m';
 process.env.JWT_REFRESH_EXPIRATION = '7d';
@@ -230,22 +234,15 @@ async function login(email: string, password: string): Promise<AuthData> {
 }
 
 async function prepareDatabase(): Promise<void> {
-  const admin = new Pool({ connectionString: PG_ADMIN_URL });
-  try {
-    const found = await admin.query(
-      'SELECT 1 FROM pg_database WHERE datname = $1',
-      [E2E_DB],
-    );
-    if (found.rowCount === 0) await admin.query(`CREATE DATABASE ${E2E_DB}`);
-  } finally {
-    await admin.end();
-  }
+  // Before the first write: stop when a server is not ours.
+  await assertOwnRedis();
+  await assertOwnPostgres();
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
   try {
     const result = await pushSchema(schema, drizzle({ client: pool }));
     if (result.hasDataLoss) {
       throw new Error(
-        `Schema push would drop data in ${E2E_DB}: ${result.warnings.join('; ')}`,
+        `Schema push would drop data in the e2e database: ${result.warnings.join('; ')}`,
       );
     }
     await result.apply();

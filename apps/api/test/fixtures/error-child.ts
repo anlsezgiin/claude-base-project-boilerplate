@@ -12,6 +12,16 @@ initErrorTracking();
 
 const mode = process.argv[2] ?? '';
 
+const queryError = () =>
+  new DrizzleQueryError(
+    'select 1 where email = $1',
+    ['query-secret@mail.example'],
+    Object.assign(new Error('Key (email)=(cause-secret@mail.example) exists'), {
+      code: '23505',
+      detail: 'detail-secret',
+    }),
+  );
+
 async function main(): Promise<void> {
   const crashes: Record<string, () => void> = {
     uncaught: () => {
@@ -19,6 +29,19 @@ async function main(): Promise<void> {
     },
     rejection: () => void Promise.reject(new Error('rejected-secret')),
     'rejection-string': () => void Promise.reject('rejected-secret-string'),
+    'rejection-object': () =>
+      void Promise.reject({ email: 'object-secret@mail.example' }),
+    query: () => {
+      throw queryError();
+    },
+    'query-rejection': () => void Promise.reject(queryError()),
+    // Two crashes in the same turn, before the first report is sent.
+    twice: () => {
+      setImmediate(() => {
+        throw new Error('second-secret');
+      });
+      throw new Error('first-secret');
+    },
   };
   if (crashes[mode]) {
     setTimeout(crashes[mode], 10);

@@ -11,6 +11,10 @@ import { DomainException } from '../errors/domain.exception';
 import { CommonErrorCode } from '../errors/enums/common-error-code.enum';
 import { resolveErrorDefinition } from '../errors/error-registry';
 import type { User } from '../../database/types/user-select.type';
+import {
+  describeError,
+  hideUrlValues,
+} from '../../error-tracking/describe-error.util';
 import { reportError } from '../../error-tracking/error-tracking';
 
 /** The only place that writes the error envelope. Unknown errors become a 500 and never leak internals. */
@@ -126,12 +130,10 @@ export class HttpExceptionFilter implements ExceptionFilter {
     request: Request,
     exception: unknown,
   ): void {
-    const context = `${request.method} ${request.originalUrl ?? request.url} -> ${status} ${code}`;
+    const context = `${request.method} ${hideUrlValues(request.originalUrl ?? request.url)} -> ${status} ${code}`;
     if (status >= HttpStatus.INTERNAL_SERVER_ERROR) {
-      const stack = exception instanceof Error ? exception.stack : undefined;
-      const detail =
-        exception instanceof Error ? exception.message : String(exception);
-      this.logger.error(`${context} | ${detail}`, stack);
+      const { message, stack } = describeError(exception);
+      this.logger.error(`${context} | ${message}`, stack);
       this.report(request, exception);
     } else {
       this.logger.warn(context);

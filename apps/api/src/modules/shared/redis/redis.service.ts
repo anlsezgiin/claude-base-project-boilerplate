@@ -6,6 +6,7 @@ import {
   OnApplicationBootstrap,
 } from '@nestjs/common';
 import type Redis from 'ioredis';
+import { describeError } from '../error-tracking/describe-error.util';
 import { REDIS_CLIENT } from './redis.tokens';
 
 @Injectable()
@@ -29,7 +30,7 @@ export class RedisService implements OnApplicationBootstrap {
     } catch (err) {
       this.logger.warn(
         `Could not set Redis maxmemory-policy=noeviction (set it on the provider): ${
-          err instanceof Error ? err.message : String(err)
+          describeError(err).message
         }`,
       );
     }

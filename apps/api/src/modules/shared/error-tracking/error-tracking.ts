@@ -3,10 +3,10 @@ import {
   flush,
   init,
   isEnabled,
-  onUncaughtExceptionIntegration,
   type ExhaustiveDataCollection,
 } from '@sentry/nestjs';
 import type { ErrorContext } from './error-context.interface';
+import { formatError } from './describe-error.util';
 import { parseStack, scrubEvent } from './scrub-event.util';
 
 const FLUSH_TIMEOUT_MS = 2000;
@@ -27,8 +27,11 @@ const COLLECT_NOTHING = {
   frameContextLines: 0,
 } satisfies ExhaustiveDataCollection;
 
-/** Runs before the env vars are validated. Without SENTRY_DSN nothing starts. */
+/** Runs before the env vars are validated. Without SENTRY_DSN nothing is sent. */
 export function initErrorTracking(): void {
+  // Node turns unhandled rejections into uncaught exceptions, so this covers both.
+  process.on('uncaughtException', logReportAndExit);
+
   const dsn = process.env.SENTRY_DSN?.trim();
   if (!dsn) return;
 
@@ -41,8 +44,6 @@ export function initErrorTracking(): void {
     // The defaults would report every queue retry and patch modules at load time.
     defaultIntegrations: false,
     enableRuntimeChannelInjection: false,
-    // Node turns unhandled rejections into uncaught exceptions, so this covers both.
-    integrations: [onUncaughtExceptionIntegration()],
     dataCollection: COLLECT_NOTHING,
     includeServerName: false,
     maxBreadcrumbs: 0,
@@ -52,6 +53,26 @@ export function initErrorTracking(): void {
     stackParser: parseStack,
     beforeSend: scrubEvent,
   });
+}
+
+let crashed = false;
+
+/** Node and the SDK would print the raw error, with the SQL parameters of a failed query. */
+function logReportAndExit(error: unknown): void {
+  process.exitCode = 1;
+  console.error('Uncaught error:', formatError(error));
+  // Only the first crash is reported. Later ones are often just its result.
+  if (crashed) return;
+  crashed = true;
+  // Ends the process also when the flush never does.
+  setTimeout(() => process.exit(1), FLUSH_TIMEOUT_MS + 500).unref();
+  if (isErrorTrackingOn()) {
+    captureException(error, {
+      captureContext: { level: 'fatal' },
+      mechanism: { handled: false, type: 'auto.node.onuncaughtexception' },
+    });
+  }
+  void flushErrorTracking().finally(() => process.exit(1));
 }
 
 /** False when SENTRY_DSN is empty, not a real DSN, or init never ran (tests). */

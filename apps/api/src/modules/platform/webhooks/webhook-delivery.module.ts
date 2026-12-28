@@ -1,6 +1,6 @@
-import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { QUEUE_NAMES } from '../queue/constants/queue.constants';
+import { registerQueue } from '../queue/utils/register-queue.util';
 import {
   WEBHOOK_DELIVERY_ATTEMPTS,
   WEBHOOK_DELIVERY_BACKOFF_MS,
@@ -14,7 +14,7 @@ import { WebhookDeliveryService } from './webhook-delivery.service';
  */
 @Module({
   imports: [
-    BullModule.registerQueue({
+    registerQueue({
       name: QUEUE_NAMES.WEBHOOK_DELIVERY,
       defaultJobOptions: {
         attempts: WEBHOOK_DELIVERY_ATTEMPTS,

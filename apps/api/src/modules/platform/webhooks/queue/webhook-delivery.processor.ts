@@ -6,6 +6,7 @@ import {
   DEFAULT_QUEUE_CONCURRENCY,
   QUEUE_NAMES,
 } from '../../queue/constants/queue.constants';
+import { describeError } from '../../../shared/error-tracking/describe-error.util';
 import { reportFailedJob } from '../../../shared/error-tracking/error-tracking';
 import {
   WEBHOOK_DELIVERY_TIMEOUT_MS,
@@ -92,17 +93,25 @@ export class WebhookDeliveryProcessor extends WorkerHost {
     }
   }
 
+  /** Without a listener BullMQ prints the raw error to the console. */
+  @OnWorkerEvent('error')
+  onError(err: Error): void {
+    this.logger.error(`Webhook worker error: ${describeError(err).message}`);
+  }
+
   @OnWorkerEvent('failed')
   onFailed(job: Job<WebhookDeliveryJob> | undefined, err: Error): void {
     reportFailedJob(err, QUEUE_NAMES.WEBHOOK_DELIVERY, job);
     // Non-job failures (e.g. connection errors) deliver job=undefined.
     if (!job) {
-      this.logger.error(`Webhook worker failure: ${err.message}`);
+      this.logger.error(
+        `Webhook worker failure: ${describeError(err).message}`,
+      );
       return;
     }
     const attempts = job.opts.attempts ?? 1;
     const exhausted = job.attemptsMade >= attempts;
-    const msg = `Webhook chunk ${job.data.chunkIndex + 1}/${job.data.chunkCount} failed (attempt ${job.attemptsMade}/${attempts}): ${err.message}`;
+    const msg = `Webhook chunk ${job.data.chunkIndex + 1}/${job.data.chunkCount} failed (attempt ${job.attemptsMade}/${attempts}): ${describeError(err).message}`;
     if (exhausted) this.logger.error(`${msg} — dropped`);
     else this.logger.warn(msg);
   }

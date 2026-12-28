@@ -236,3 +236,46 @@ describe('.env.example', () => {
     expect(issuesFor(examples)).toEqual([]);
   });
 });
+
+describe('REDIS_URL', () => {
+  it('keeps the local default when unset', () => {
+    expect(validateEnv({}).REDIS_URL).toBe('redis://localhost:6379');
+  });
+
+  it.each([
+    'redis://localhost:6379',
+    'redis://localhost:6379/15',
+    'redis://:e2e@127.0.0.1:56379',
+    'redis://default:p%2F%3F%23%25@cache:6379',
+    'rediss://default:pw@cache.example:6380/0',
+    'REDISS://cache.example',
+    'redis://[::1]:6379',
+    'redis://:pw@[2001:db8::1]:6379/1',
+  ])('accepts %s', (REDIS_URL) => {
+    expect(issuesFor({ REDIS_URL })).toEqual([]);
+  });
+
+  const MARK = 'Zq9left';
+  it.each([
+    '',
+    'localhost:6379',
+    'http://localhost:6379',
+    `redis://:${MARK}/x@cache:6379`,
+    `redis://:${MARK}?x@cache:6379`,
+    `redis://:${MARK}#x@cache:6379`,
+    `redis://:${MARK}%zz@cache:6379`,
+    `redis://default:${MARK}/x@cache:6379`,
+  ])('refuses %j without repeating it', (REDIS_URL) => {
+    expect(() => validateEnv({ REDIS_URL })).toThrow(/REDIS_URL/);
+    expect(() => validateEnv({ REDIS_URL })).not.toThrow(new RegExp(MARK));
+  });
+
+  // Known gap: the digits parse as a port. See tasks/corrections/log-personal-data.md.
+  it.failing.each(['/', '?', '#'])(
+    'refuses an unencoded %s after digits in the password',
+    (mark) => {
+      const REDIS_URL = `redis://default:4444${mark}${MARK}@cache:6379`;
+      expect(issuesFor({ REDIS_URL })).toEqual(['REDIS_URL']);
+    },
+  );
+});
