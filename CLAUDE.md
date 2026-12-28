@@ -147,6 +147,7 @@ Missing folders? Run `/project-setup`. Templates are in `.claude/templates/`.
 
 ## Other rules
 
+- Codex follows this file too, through `AGENTS.md`, `.codex/` and `.agents/`. New role, changed role description or new "deny" command? Update `.codex/` as `AGENTS.md` says.
 - Update `README.md` after big changes: new app or module, new env var group, changed setup or endpoints.
 - Keep `apps/api/.env.example` and `apps/api/src/modules/shared/common/config/env.schema.ts` in sync.
 - `pnpm db:*` only when the user asks.

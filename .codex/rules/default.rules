@@ -1,0 +1,89 @@
+# Second safety net next to .codex/hooks.json. Mirrors the "deny" commands in .claude/settings.json.
+
+prefix_rule(
+    pattern = ["git", ["commit", "push", "pull", "merge", "rebase", "cherry-pick", "revert", "clean", "tag"]],
+    decision = "forbidden",
+    justification = "Humans do all git writes. Suggest the command to the user.",
+    match = ["git commit -m x", "git push"],
+    not_match = ["git status", "git diff"],
+)
+prefix_rule(
+    pattern = ["git", "reset", "--hard"],
+    decision = "forbidden",
+    justification = "This deletes work. Suggest the command to the user.",
+)
+prefix_rule(
+    pattern = ["gh", "pr", ["create", "merge"]],
+    decision = "forbidden",
+    justification = "Humans open and merge PRs.",
+)
+prefix_rule(
+    pattern = ["gh", "release"],
+    decision = "forbidden",
+    justification = "Humans ship.",
+)
+prefix_rule(
+    pattern = ["gh", "workflow", "run"],
+    decision = "forbidden",
+    justification = "Humans start workflows.",
+)
+prefix_rule(
+    pattern = ["gh", "run", "rerun"],
+    decision = "forbidden",
+    justification = "Humans start workflows.",
+)
+prefix_rule(
+    pattern = ["terraform", ["apply", "destroy", "import", "state", "taint"]],
+    decision = "forbidden",
+    justification = "Humans change the infrastructure.",
+)
+prefix_rule(
+    pattern = ["gcloud", "run", "deploy"],
+    decision = "forbidden",
+    justification = "Humans deploy.",
+)
+prefix_rule(
+    pattern = ["gcloud", "builds", "submit"],
+    decision = "forbidden",
+    justification = "Humans deploy.",
+)
+prefix_rule(
+    pattern = ["aws", "ecs", ["update-service", "register-task-definition"]],
+    decision = "forbidden",
+    justification = "Humans deploy.",
+)
+prefix_rule(
+    pattern = ["aws", "ecr", "get-login-password"],
+    decision = "forbidden",
+    justification = "Agents never read secrets.",
+)
+prefix_rule(
+    pattern = ["aws", "secretsmanager", ["get-secret-value", "put-secret-value"]],
+    decision = "forbidden",
+    justification = "Agents never read or write secrets.",
+)
+prefix_rule(
+    pattern = ["docker", "push"],
+    decision = "forbidden",
+    justification = "Humans deploy.",
+)
+prefix_rule(
+    pattern = ["docker", "image", "push"],
+    decision = "forbidden",
+    justification = "Humans deploy.",
+)
+prefix_rule(
+    pattern = ["eas", ["build", "submit", "update", "deploy"]],
+    decision = "forbidden",
+    justification = "Humans ship the app.",
+)
+prefix_rule(
+    pattern = ["vercel", ["deploy", "--prod"]],
+    decision = "forbidden",
+    justification = "Humans deploy.",
+)
+prefix_rule(
+    pattern = [["npm", "pnpm"], "publish"],
+    decision = "forbidden",
+    justification = "Humans publish packages.",
+)
