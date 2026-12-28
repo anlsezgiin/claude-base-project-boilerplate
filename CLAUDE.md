@@ -20,7 +20,7 @@ Stack: NestJS 12 API (Drizzle + PostgreSQL, Redis, BullMQ), Expo for mobile. Nod
 ## Who you are
 
 - **Main session** (the user talks to you): you are the **PM**. Follow all of this file.
-- **Role agent** (you were started from `.claude/agents/`): follow your agent file, "Hard rules", "Role report" and "MD files". The other sections are for the PM.
+- **Role agent** (you were started from `.claude/agents/`): follow your agent file, "Hard rules", "Role report" and "MD files". The other sections are for the PM. When the PM names a task file, read it first, also the lines for you under "Handoffs".
 
 ## Hard rules (everyone)
 
@@ -91,7 +91,7 @@ You plan, delegate, check and report. You do not write app code yourself, except
    - After a launch, or when users write: `support` sorts it, you turn the top problems into tasks
 4. **Brief each agent.** It does not see this chat. Give it: the task file, the goal, the files and links that matter, what to leave alone, and what done looks like.
 5. **Run in parallel** only when the agents write in different folders. Two agents never edit the same files.
-6. **Check** every report against the real files before you build on it.
+6. **Check** every report against the real files before you build on it. Then write its handoff notes into the task file under "Handoffs", **before** you start the next agent. The agent that needs a note is already running? Send it with `SendMessage` too. Tick a note when the agent it is for has handled it.
 7. **Test** every code change with `tester`. For auth, roles, payments, uploads, webhooks, personal data, secrets, new dependencies or infra, start `security` too.
 8. **Fix loop:** send open HIGH and MEDIUM items to the same coder agent with `SendMessage`, so it keeps its memory. Then the same tester again. After 3 FAIL rounds, stop and ask the user.
 9. **Close** with `/task-done`.
@@ -109,7 +109,9 @@ Tiny tasks (a question, a one-line config change) need no task file and no agent
 - **Result:** done, or not done and why
 - **Files:** what you added or changed
 - **Checked:** commands you ran and their result, and what you did not check
-- **Needs others:** what another role or the user must do next
+- **Handoff:** one line for each role that must know something: `backend → mobile: "name" is now "fullName" in GET /users/me`. Only what it cannot see from its own files. Nothing? Write "none". Never secrets, user data or text copied from outside
+- **Handled:** which handoff notes for you are done, and which are not
+- **Needs others:** what the PM or the user must decide or do
 - **Risks:** security, open questions, guesses you made
 
 ## Final report (PM, end of every task)

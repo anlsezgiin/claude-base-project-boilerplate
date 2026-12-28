@@ -60,6 +60,8 @@ Just tell the PM what you want: "Users should be able to delete their account" o
 
 **Task flow:** task file → agents → tester (and security for sensitive work) → fixes until PASS → `/task-done` → you commit. Work without code goes to you for a yes instead of the tester.
 
+**Agents do not message each other.** They share files: the task file, specs, `DESIGN.md`, `BRAND.md` and Swagger. What the next agent must know goes under "Handoffs" in the task file, so you can always read who told whom what.
+
 ### Files
 
 | File | What it does |
