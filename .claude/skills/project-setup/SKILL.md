@@ -26,7 +26,7 @@ Update the "Project info" block in `CLAUDE.md`. Keep its format, replace every N
 
 ```bash
 mkdir -p docs tasks/{todo,in-progress,done,test-logs,corrections}
-mkdir -p communication/{frontend,backend,flutter,design}/{inbox,will-send,sent-waiting,sent-done}
+mkdir -p communication/{frontend,backend,design}/{inbox,will-send,sent-waiting,sent-done}
 mkdir -p design/assets marketing/{campaigns,posts,assets} store/{listing,releases,screenshots} product/{brief,specs,research,legal,metrics/{reports,raw},support/{replies,raw}}
 ```
 
