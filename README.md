@@ -84,6 +84,26 @@ The guard fails closed: if it cannot run (for example `node` is not on your PATH
 - `/compare-branches`: before you commit, checks other devs' branches for overlaps and conflicts.
 - `/message <team> <topic>`: writes a message MD for people outside this repo, or handles the inbox.
 
+### Work with Codex
+
+Codex uses the same rules, roles and guard as Claude Code. Nothing is copied: `AGENTS.md` sends Codex to `CLAUDE.md`, and the files in `.codex/agents/` send each role to its file in `.claude/agents/`.
+
+1. Install Codex CLI 0.180.0 or newer and run `codex` in the repo.
+2. **Trust the project** when Codex asks. Without it, Codex ignores everything in `.codex/`.
+3. Type `/hooks`, read the guard hook and **trust it before you do any work**. Until then nothing stops Codex from reading `.env`, running tests or writing outside a role's folder.
+4. Codex asks again when `hooks.json` changes, but **not** when a script changes. So review every change to `.codex/hooks/guard.mjs` and `.claude/hooks/guard.mjs` before you run Codex on it.
+5. Slash commands start with `$` in Codex: `$project-setup`, `$task-done`.
+
+| File | What it does |
+|---|---|
+| [`AGENTS.md`](AGENTS.md) | Sends Codex to `CLAUDE.md` and lists what is different |
+| `.codex/agents/` | One short file per role |
+| `.codex/hooks.json`, `.codex/hooks/guard.mjs` | Run `.claude/hooks/guard.mjs` before commands, file changes and new agents |
+| `.codex/rules/default.rules` | Forbids the plain form of commit, push and deploy commands (`git push`, but not `git -C . push`). The hook is the real check |
+| `.agents/skills` | Link to `.claude/skills`. On Windows, git needs `core.symlinks=true` |
+
+Do not run the Codex import of Claude files here. It makes copies that point to folders that do not exist.
+
 ### Skills the agents use
 
 These are not in the repo. A missing skill is skipped without an error, so check them on a new machine (`/project-setup` helps).
@@ -127,6 +147,7 @@ product/                    product brief, feature specs, research, metrics, leg
 infra/                      Terraform for GCP (infra/gcp) or AWS (infra/aws), see infra/README.md
 test/                       tests for the repo itself: guard hook, deploy workflow, version pins
 .claude/                    Claude Code setup (see Files above)
+.codex/, .agents/           Codex setup, points to .claude/ (see Work with Codex)
 ```
 
 **New API feature** (paths in `apps/api/`): copy `src/modules/_template/todo` into `src/modules/user/<name>` or `admin/<name>`, rename it, add its table in `src/modules/shared/database/schema/`, and import the module in `app.module.ts`. Code rules: [`.claude/rules/nestjs.md`](.claude/rules/nestjs.md).
@@ -244,6 +265,7 @@ Deploy is **off by default**, so a fresh copy never deploys. Turn it on by setti
 
 - **Rate limits behind the HTTPS load balancer.** The auth limit is 5 tries per minute per IP. With `enable_lb = true`, the app may see the load balancer's IP for every user (`trust proxy` is 1 in `src/main.ts`). Then all users share one limit. Check `req.ip` on a test deploy before you turn the load balancer on. The default deploy has no load balancer and is fine.
 - **The guard is a safety net, not a sandbox.** It reads shell commands, not other languages, so a command that a Python or Node script builds can get past `.claude/hooks/guard.mjs`. A few rare zsh forms pass too, like `set -4` (a plain `*` then matches hidden files) or a `for ((...))` loop without `do`. Claude does not write these by accident. Where the guard cannot read a command, it blocks it: code piped into a shell, a variable or glob as the command name, unusual heredoc delimiters.
+- **The guard is weaker in Codex.** It works only after you trust the project and the hook. The folder of a role limits file edits, not files written from the shell, and in Codex every role has a shell (in Claude Code four roles have none). Codex does not check text typed into a program that already runs, and it has no second block for secret files like the `deny` list in `.claude/settings.json`. Your Codex sandbox and approval settings are the real border for changes and the network, so do not turn them off. They do not stop Codex from reading files such as `.env`.
 - **`pnpm audit`** still shows a few low and moderate warnings in development tools (`glob` and `minimatch` under jest and the Nest CLI). They never reach production. `pnpm audit --prod` must stay clean.
 - **Unverified accounts.** When somebody signs in with Google or Apple and an account with that email was never verified, the account is taken over: password, session and names of the first person go. Data they already created stays, and their access token works until it expires (15 minutes). Deleting the old account would also hit real users who never verified. Does your product show private data right after sign-in? Then ask for a verified email first. Verifying an email with the code keeps the password that was set at sign-up, so never lead people who did not sign up themselves to that step.
 - **Apple tokens** are revoked only when Apple is the last sign-in the account used.
