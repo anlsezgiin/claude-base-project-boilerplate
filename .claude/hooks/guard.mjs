@@ -493,17 +493,29 @@ const realPaths = new Map();
 // Cached paths that do not exist. Nothing below them is checked on disk.
 const missingPaths = new Set();
 const secretPaths = new Map();
-const MAX_CD_TARGETS = 50;
+const MAX_CD_TARGETS = 200;
 const MAX_PATH_CHECKS = 20_000;
 // Time since the process started. Well under the 10 s hook timeout, also on slow CI runners.
 const MAX_CHECK_MS = 3000;
 let pathChecks = 0;
+// Script files of shell calls. They are checked again when every `cd` target is known.
+const scriptFiles = [];
+// True when an option lets a plain `*` match dotfiles. bash turns it on with GLOBIGNORE too.
+let globsMatchDots = false;
+const GLOB_DOTS = /dotglob|globdots|globignore/i;
+// The zsh qualifier `D` does the same for one glob: `*(D)`, `*(#q.D)`.
+const DOT_QUALIFIER = /\((?:#q)?[^()|D]*D[^()|]*\)$/;
 // Shell option readings can grow fast (`bash -c -o bash -c -o ...`), so one tool call gets a fixed budget.
 const MAX_SHELL_STRINGS = 200;
 const MAX_SHELL_CHARS = 1_000_000;
 let shellStrings = 0;
 let shellChars = 0;
 let envNames;
+
+// Any other exit code than 2 can let the call through.
+process.on('uncaughtException', () =>
+  block('The guard could not check this call, so it is blocked to be safe.'),
+);
 
 let input;
 try {
@@ -528,19 +540,22 @@ const startDir = input?.cwd
 if (FILE_TOOLS.has(tool)) {
   const filePath = String(args.file_path ?? args.notebook_path ?? '');
   if (ENV_NAME.test(basename(filePath))) block(NO_ENV);
-  if (SECRET_FILE.test(filePath) || isSecretPath(filePath)) block(NO_SECRETS);
+  const files = pathReadings(projectDir, filePath);
+  if (
+    SECRET_FILE.test(filePath) ||
+    [filePath, ...files].some((file) => isSecretPath(file))
+  )
+    block(NO_SECRETS);
   if (
     isTester &&
     WRITE_TOOLS.has(tool) &&
-    !isTesterFile(filePath) &&
-    !isTempPath(filePath)
+    !files.every((file) => isTesterFile(file) || isTempPath(file))
   )
     block(TESTER_SCOPE);
   if (
     ROLE_FOLDERS.has(role) &&
     WRITE_TOOLS.has(tool) &&
-    !isRoleFile(filePath) &&
-    !isTempPath(filePath)
+    !files.every((file) => isRoleFile(file) || isTempPath(file))
   )
     block(ROLE_SCOPE);
 }
@@ -603,6 +618,7 @@ function checkCommand(command) {
     /\bCDPATH\+?=/.test(plain)
   )
     block(NO_UNCHECKABLE);
+  globsMatchDots = GLOB_DOTS.test(plain.replace(/_/g, ''));
   const globWords = [];
   const commands = splitCommand(command, 0, globWords);
   if (dotGlobs(globWords).some(globMatchesEnv)) block(NO_ENV);
@@ -623,12 +639,13 @@ function checkCommand(command) {
     globWords.some(secretGlob)
   )
     block(NO_SECRETS);
+  if (commands.some(isShortFor)) block(NO_UNCHECKABLE);
   for (const words of commands) {
     if (['cd', 'pushd'].includes(commandName(words[0]))) {
       // A `cd` can fail or be skipped, so a relative one is resolved from every earlier folder.
-      const target = expandPath(skipOptions(words.slice(1))[0] ?? homedir());
+      const target = skipOptions(words.slice(1))[0] ?? homedir();
       for (const base of bases()) {
-        const dir = resolve(base, target);
+        const dir = resolve(base, expandPath(target, base));
         if (!cdTargets.includes(dir)) cdTargets.push(dir);
       }
       if (cdTargets.length > MAX_CD_TARGETS)
@@ -664,9 +681,8 @@ function checkCommand(command) {
             block('This command names too many paths to check.');
           checkTime();
           if (
-            isSecretPath(
-              resolve(dir, expandPath(path)),
-              glob || /[*?[{(]/.test(dir),
+            pathReadings(dir, expandPath(path, dir)).some((full) =>
+              isSecretPath(full, glob || /[*?[{(]/.test(dir)),
             )
           )
             block(NO_SECRETS);
@@ -684,6 +700,7 @@ function checkCommand(command) {
     if (!isTester && isAppStart(words)) block(NO_APP_START);
     if (isTester && changesAppCode(words)) block(TESTER_SCOPE);
   }
+  if (scriptFiles.some(isStdinFile)) block(NO_PIPED_SHELL);
 }
 
 /**
@@ -776,10 +793,11 @@ function rgGlob(word, next) {
 /** A glob word that can expand to a credential folder: `~/.aw?/x`, `~/.ss[h]`, `~/.config/gclou?`. */
 function secretGlob(glob) {
   if (!hasGlob(glob)) return false;
-  const parts = expandPath(glob).split('/');
+  const dots = matchesDots(glob);
+  const parts = withoutDotQualifier(expandPath(glob)).split('/');
   // A plain `*` skips dotfiles, so only a part that starts like a dotfile can reach `.aws` or `.config`.
   const dotPart = (part, names) =>
-    /^[.[{(]/.test(part) && partMatches(part, names);
+    (dots || /^[.[{(]/.test(part)) && partMatches(part, names);
   return parts.some(
     (part, i) =>
       dotPart(
@@ -789,6 +807,15 @@ function secretGlob(glob) {
       (dotPart(parts[i - 1] ?? '', ['.config']) &&
         partMatches(part, ['gcloud', 'gh'])),
   );
+}
+
+/** True when `*` in this glob also matches dotfiles. */
+function matchesDots(glob) {
+  return globsMatchDots || DOT_QUALIFIER.test(glob);
+}
+
+function withoutDotQualifier(glob) {
+  return glob.replace(DOT_QUALIFIER, '');
 }
 
 /** True when one path part (a glob or a plain name) matches one of the names, ignoring case. */
@@ -806,14 +833,20 @@ function partMatches(part, names) {
 
 /** Shell words with unquoted glob characters (`.*`, `.en?`, `{.,}env`) that can expand to a dotfile. */
 function dotGlobs(globWords) {
-  return globWords
-    .map((glob) => glob.split('/').pop() ?? '')
-    .filter(
-      (name) =>
-        name !== '{' &&
-        /(^|[^\\])[*?[{(]/.test(name) &&
-        (/^[.(]/.test(name) || /(^|[^\\])\{/.test(name)),
-    );
+  const lastPart = (glob) => glob.split('/').pop() ?? '';
+  const wild = (name) => name !== '{' && /(^|[^\\])[*?[{(]/.test(name);
+  return [
+    ...globWords
+      .map(lastPart)
+      .filter(
+        (name) =>
+          wild(name) && (/^[.(]/.test(name) || /(^|[^\\])\{/.test(name)),
+      ),
+    ...globWords
+      .filter(matchesDots)
+      .map((glob) => lastPart(withoutDotQualifier(glob)))
+      .filter(wild),
+  ];
 }
 
 /** Claude Code splits a Grep glob on spaces and on commas outside braces, so each part is checked. */
@@ -988,13 +1021,12 @@ function findExecs(words) {
  */
 function readsCodeFromStdin(words, real) {
   const name = commandName(real[0]);
-  // `/dev/./stdin` and `//dev/stdin` are stdin too, so the path is normalized first.
-  const fromStdin = (file) =>
-    !file ||
-    file === '-' ||
-    file.includes(SUBSTITUTION) ||
-    globbedWords.has(file) ||
-    bases().some((base) => STDIN_FILE.test(resolve(base, expandPath(file))));
+  const fromStdin = (file) => {
+    if (!file || file === '-') return true;
+    if (file.includes(SUBSTITUTION) || globbedWords.has(file)) return true;
+    scriptFiles.push(file);
+    return isStdinFile(file);
+  };
   if (name === 'source' || name === '.')
     return fromStdin(shellOperands(real).file);
   if (!SHELLS.has(name)) return false;
@@ -1009,6 +1041,13 @@ function readsCodeFromStdin(words, real) {
   if (words.scriptHeredoc || words.heredocStdin) return false;
   const { file, stdin } = shellOperands(real);
   return stdin || fromStdin(file);
+}
+
+/** `/dev/./stdin`, `//dev/stdin` and `cd /dev; bash stdin` are stdin too, so the path is normalized first. */
+function isStdinFile(file) {
+  return bases().some((base) =>
+    STDIN_FILE.test(resolve(base, expandPath(file, base))),
+  );
 }
 
 /** The script file of a shell call, past options and their values. `stdin` is set by `-s`, which reads stdin even with arguments. */
@@ -1031,8 +1070,8 @@ function shellOperands(words) {
       continue;
     }
     const group = /^[-+]([a-zA-Z]+)$/.exec(word)?.[1] ?? '';
-    // zsh `-oshwordsplit` names the option in the same word.
-    if (/^[oO]./.test(group)) continue;
+    // Only zsh names the option in the same word: `-oshwordsplit`. bash reads `-ox` as `-o` and `-x`.
+    if (commandName(words[0]) === 'zsh' && /^[oO]./.test(group)) continue;
     if (group.includes('s')) stdin = true;
     // Each `o` or `O` in a group takes the next word: `-euo pipefail`, `-Ox extglob`.
     i += (group.match(/[oO]/g) ?? []).length;
@@ -1079,11 +1118,18 @@ function parseCommands(line, nested, globWords) {
       // A zsh glob qualifier with `e` or `+`, like `*(e:'git push':)`, runs code.
       if (
         !inTest &&
-        /\([^()]*[e+][^()]*\)$/.test((glob ?? '').replace(/\\./g, ''))
+        /\([^()e+]*[e+][^()]*\)$/.test((glob ?? '').replace(/\\./g, ''))
       )
         block(NO_UNCHECKABLE);
-      if (word === '[[') inTest = true;
-      if (word === ']]') inTest = false;
+      // Only an unquoted `[[` in front of a command starts a test. As an argument it is plain text.
+      if (
+        glob === '[[' &&
+        commands
+          .at(-1)
+          .every((w) => SHELL_KEYWORDS.has(w) || GROUP_KEYWORDS.has(w))
+      )
+        inTest = true;
+      if (glob === ']]') inTest = false;
       commands.at(-1).push(word);
       globWords.push(glob ?? '');
       if (hasGlob(glob ?? '')) globbedWords.add(word);
@@ -1232,6 +1278,7 @@ function parseCommands(line, nested, globWords) {
       const end = substitutionEnd(line, i - 1);
       const text = line.slice(i + 1, end);
       collectSubstitutions(text, nested);
+      collectProcesses(text, nested);
       add(`(${text})`, true);
       i = end;
     } else if (
@@ -1396,6 +1443,23 @@ function collectSubstitutions(text, nested, depth = 0) {
   }
 }
 
+/** The zsh short loop `for x (a b) cmd`. Its body has no separator to split on, so the guard cannot read it. */
+function isShortFor(words) {
+  if (!['for', 'foreach'].includes(words[0])) return false;
+  const list = words.findIndex((word) => word.includes('('));
+  return list > 0 && !words.slice(0, list).includes('in');
+}
+
+/** Commands in `<(...)`, `>(...)` and zsh `=(...)` of an array. Quotes are ignored, which can only find too many. */
+function collectProcesses(text, nested) {
+  for (let i = 0; i < text.length; i += 1) {
+    if (!/[<>=]/.test(text[i]) || text[i + 1] !== '(') continue;
+    const end = substitutionEnd(text, i);
+    nested.push(text.slice(i + 2, end));
+    i = end;
+  }
+}
+
 /** Drops `VAR=1`, shell keywords and wrappers like `timeout 10`, so the real command comes first. */
 function unwrap(words) {
   let rest = words;
@@ -1526,8 +1590,12 @@ function afterShellOptions(words) {
       if (i > 0) add(words.slice(i).join(' '));
       starts.push(i + 1);
       // The word after `-o`/`-O` is a value in bash but can be the string or another option in zsh, so follow both readings.
-      if (/^[-+][a-zA-Z]*[oO]/.test(word) && i + 1 < words.length)
-        starts.push(i + 2);
+      // Each value letter takes a word of its own: `-oO pipefail extglob`.
+      const values = /^[-+][a-zA-Z]*[oO]/.test(word)
+        ? (word.match(/[oO]/g) ?? []).length
+        : 0;
+      for (let n = 1; n <= values && i + n < words.length; n += 1)
+        starts.push(i + n + 1);
     }
   }
   return [...strings];
@@ -2064,32 +2132,38 @@ function isAppPath(target) {
   const path = expandPath(target);
   // An unknown `$NAME` or `$(...)` could point anywhere, so it counts as app code.
   if (path.includes('$') || path.includes(SUBSTITUTION)) return true;
-  return bases().some((base) => {
-    const full = resolve(base, path);
-    const rel = projectPath(full);
-    return (
-      rel !== null &&
-      !/^(apps\/[^/]+\/)?(dist|coverage|node_modules)(\/|$)/.test(rel) &&
-      !isTesterFile(full)
-    );
-  });
+  return bases().some((base) =>
+    pathReadings(base, path).some((full) => {
+      const rel = projectPath(full);
+      return (
+        rel !== null &&
+        !/^(apps\/[^/]+\/)?(dist|coverage|node_modules)(\/|$)/.test(rel) &&
+        !isTesterFile(full)
+      );
+    }),
+  );
 }
 
-/** `~`, `$HOME` and `$TMPDIR` as the shell expands them. Other variables stay as they are. */
-function expandPath(word) {
+/** `~`, `$HOME` and `$TMPDIR` as the shell expands them, and `$PWD` as `pwd`. Other variables stay as they are. */
+function expandPath(word, pwd) {
   // Only `${NAME}`, or a bare `$NAME` not followed by a word character, `:` or `[`. `${HOME:0:0}` and zsh `$HOME:h` stay dynamic.
-  // `$PWD` is known only while there is one possible folder.
-  return word
+  // Without `pwd`, `$PWD` is known only while there is one possible folder.
+  const path = word
     .replace(/^~(?=\/|$)/, homedir())
     .replace(
       /\$(?:\{(HOME|TMPDIR|PWD)\}|(HOME|TMPDIR|PWD)(?![\w:[]))/g,
       (whole, braced, bare) => {
         const name = braced ?? bare;
         if (name !== 'PWD') return process.env[name] ?? whole;
+        if (pwd) return pwd;
         const all = bases();
         return all.length === 1 ? all[0] : whole;
       },
     );
+  // `cd $PWD$PWD` doubles the path each time.
+  if (path.length - word.length > 4096)
+    block('This path is too long to check.');
+  return path;
 }
 
 /** The path inside the project (`''` is the root), or null when it is outside. Symlinks are followed. */
@@ -2108,6 +2182,24 @@ function isTempPath(filePath) {
     const rel = relative(realPathOf(dir), full);
     return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
   });
+}
+
+/** The path as text and, with a `..` in it, also as the OS opens it. A tool can use either one, so both are checked. */
+function pathReadings(base, path) {
+  const text = resolve(base, path);
+  if (!path.split('/').includes('..')) return [text];
+  return [...new Set([text, afterLinks(base, path, 0)])];
+}
+
+/** Applies each `..` to the real folder before it, like the OS. `resolve()` only cuts the text. */
+function afterLinks(base, path, depth) {
+  let current = isAbsolute(path) ? sep : base;
+  for (const part of path.split('/')) {
+    checkTime();
+    if (part === '..') current = dirname(followLinks(current, depth)[0]);
+    else if (part && part !== '.') current = childPath(current, part);
+  }
+  return current;
 }
 
 /** Resolves symlinks in the part of the path that exists, so a link from test/ into src/ is caught. Cached. */
@@ -2159,7 +2251,7 @@ function followLinks(path, depth) {
             block('This path has too many links to check.');
           else
             [real, missing] = followLinks(
-              resolve(dirname(real), link),
+              afterLinks(dirname(real), link, depth + 1),
               depth + 1,
             );
         }

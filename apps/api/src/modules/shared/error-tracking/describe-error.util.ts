@@ -78,7 +78,14 @@ export function formatError(thrown: unknown): string {
 export function hideValues(text: string): string {
   return text
     .replace(VALUES_FOLLOW, ' [values hidden]')
-    .replace(/\S+/g, (word) => (PRIVATE_WORD.test(word) ? HIDDEN : word));
+    .replace(/\S+/g, (word) =>
+      PRIVATE_WORD.test(word) || isLoginUrl(word) ? HIDDEN : word,
+    );
+}
+
+/** Any other `@` in a URL counts too, because a password can hold every character. */
+function isLoginUrl(word: string): boolean {
+  return word.includes('://') && word.includes('@');
 }
 
 /** Keeps the path of a URL and hides its query, also when the query has no `=`. */
@@ -89,7 +96,7 @@ export function hideUrlValues(url: string): string {
 }
 
 /** The body of a ZeptoMail error is a plain `{ error: { code, message, details } }`. */
-function codeOfObject(thrown: unknown): string | undefined {
+export function codeOfObject(thrown: unknown): string | undefined {
   const body = thrown as { code?: unknown; error?: { code?: unknown } } | null;
   return [body?.code, body?.error?.code].find(
     (code): code is string =>

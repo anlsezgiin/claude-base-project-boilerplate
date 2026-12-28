@@ -10,6 +10,8 @@ export function spawnTs(
   args: string[],
   env: Record<string, string>,
   cwd: string,
+  /** A child that is still alive after this is killed. */
+  maxLifeMs = 60_000,
 ) {
   const child = spawn(
     process.execPath,
@@ -29,7 +31,7 @@ export function spawnTs(
   child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString()));
   child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString()));
   const done = new Promise<number | null>((finish) => {
-    const killer = setTimeout(() => child.kill('SIGKILL'), 60_000);
+    const killer = setTimeout(() => child.kill('SIGKILL'), maxLifeMs);
     child.on('close', (code) => {
       clearTimeout(killer);
       finish(code);

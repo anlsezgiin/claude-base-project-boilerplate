@@ -104,8 +104,7 @@ beforeAll(async () => {
       QUEUE_PREFIX: `e2e-mail-${RUN}`,
       QUEUE_DEFAULT_ATTEMPTS: '3',
       QUEUE_DEFAULT_BACKOFF_MS: '200',
-      // "https://" at the end keeps the SDK from adding it in front of http.
-      ZEPTOMAIL_URL: `http://127.0.0.1:${mail.port}/v1.1/email?https://`,
+      ZEPTOMAIL_URL: `http://127.0.0.1:${mail.port}/v1.1/email`,
       ZEPTOMAIL_TOKEN: TOKEN,
       MAIL_FROM_ADDRESS: 'no-reply@app.example',
       MAIL_FROM_NAME: 'App',
@@ -113,6 +112,8 @@ beforeAll(async () => {
       PORT: String(port),
     },
     cwd,
+    // One app for the whole file, and the two 30 s cases take over a minute.
+    300_000,
   );
   await waitFor(() => app.stdout().includes('LISTENING'), 45_000);
 }, 60_000);
@@ -213,19 +214,19 @@ it.each([
   ['success', sent],
   ['HTML 502', badGateway],
 ])(
-  'no answer fails after 15 s, and a late %s changes nothing',
+  'no answer fails after 30 s, and a late %s changes nothing',
   async (_name, late) => {
     let answered = false;
     const slow: Answer = (res) => {
       setTimeout(() => {
         late(res);
         answered = true;
-      }, 17_000);
+      }, 32_000);
     };
     const log = await queueMail([slow, sent]);
     const began = Date.now();
-    await waitFor(() => log().includes('TimeoutError'), 25_000);
-    expect(Date.now() - began).toBeGreaterThan(14_500);
+    await waitFor(() => log().includes('TimeoutError'), 40_000);
+    expect(Date.now() - began).toBeGreaterThan(29_500);
     await waitFor(() => answered && log().includes('Mail sent'), 25_000);
     await sleep(1000);
     expect(count(log(), 'Mail sent')).toBe(1);
@@ -233,5 +234,5 @@ it.each([
     expect(log()).not.toMatch(PRIVATE);
     await expectAlive();
   },
-  60_000,
+  90_000,
 );

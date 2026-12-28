@@ -1,35 +1,35 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { firstValueFrom, from, timeout } from 'rxjs';
-import { ApiError, SendMailClient } from 'zeptomail';
-import { describeError } from '../../shared/error-tracking/describe-error.util';
+import {
+  codeOfObject,
+  describeError,
+} from '../../shared/error-tracking/describe-error.util';
 import { getVerifyEmailTemplate } from './templates/verify-email-template';
 import { getPasswordResetTemplate } from './templates/password-reset-template';
+import {
+  mailEndpoint,
+  mailHeaders,
+  readJsonObject,
+} from './utils/zeptomail.util';
 
-/** The SDK has no time limit, so a hung call would hold a worker slot forever. */
-const SEND_TIMEOUT_MS = 15_000;
-
-/** The type files of the SDK do not resolve here, so its classes are `any`. */
-function isApiError(
-  error: unknown,
-): error is { statusCode: number; data: unknown } {
-  return error instanceof ApiError;
-}
+/** Long enough for a slow send: a mail that arrives after a timeout is sent again. */
+const SEND_TIMEOUT_MS = 30_000;
 
 @Injectable()
 export class MailService {
   private readonly logger = new Logger(MailService.name);
-  private readonly client: SendMailClient | null;
+  private readonly endpoint: string | null;
+  private readonly token: string | null;
   private readonly fromAddress: string | null;
   private readonly fromName: string | null;
 
   constructor(private readonly configService: ConfigService) {
     const url = this.configService.get<string>('ZEPTOMAIL_URL');
-    const token = this.configService.get<string>('ZEPTOMAIL_TOKEN');
+    this.endpoint = url ? mailEndpoint(url) : null;
+    this.token = this.configService.get<string>('ZEPTOMAIL_TOKEN') ?? null;
     this.fromAddress =
       this.configService.get<string>('MAIL_FROM_ADDRESS') ?? null;
     this.fromName = this.configService.get<string>('MAIL_FROM_NAME') ?? null;
-    this.client = url && token ? new SendMailClient({ url, token }) : null;
   }
 
   async sendVerificationEmail(to: string, code: string): Promise<void> {
@@ -54,33 +54,39 @@ export class MailService {
     subject: string,
     htmlbody: string,
   ): Promise<void> {
-    if (!this.client || !this.fromAddress || !this.fromName) {
+    const { endpoint, token, fromAddress, fromName } = this;
+    if (!endpoint || !token || !fromAddress || !fromName) {
       this.logger.warn(
         `Mail not configured (ZEPTOMAIL_*, MAIL_FROM_*). "${subject}" not sent.`,
       );
       return;
     }
+    let status = '';
     try {
-      const sending = this.client.sendMail({
-        from: { address: this.fromAddress, name: this.fromName },
-        to: [{ email_address: { address: to, name: to } }],
-        subject,
-        htmlbody,
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: mailHeaders(token),
+        body: JSON.stringify({
+          from: { address: fromAddress, name: fromName },
+          to: [{ email_address: { address: to, name: to } }],
+          subject,
+          htmlbody,
+        }),
+        // Also ends a slow read of the answer.
+        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+        // A redirect could send the mail to another host.
+        redirect: 'error',
       });
-      const answer: unknown = await firstValueFrom(
-        from(sending).pipe(timeout(SEND_TIMEOUT_MS)),
-      );
-      // The SDK also resolves when a 2xx answer is HTML or empty.
-      if (typeof answer !== 'object' || answer === null) {
-        throw new Error('The answer is not JSON');
+      status = ` (HTTP ${response.status})`;
+      const answer = await readJsonObject(response);
+      // Only the code: the message of ZeptoMail can hold the address.
+      if (!response.ok) {
+        throw new Error(codeOfObject(answer) ?? 'no error code');
       }
       // No address in the logs: it is personal data.
       this.logger.log(`Mail sent: "${subject}"`);
     } catch (error) {
-      // The message of an ApiError is text from the answer, so log only its status and code.
-      const isAnswer = isApiError(error);
-      const { message, stack } = describeError(isAnswer ? error.data : error);
-      const status = isAnswer ? ` (HTTP ${error.statusCode})` : '';
+      const { message, stack } = describeError(error);
       this.logger.error(
         `Failed to send "${subject}"${status}: ${message}`,
         stack,

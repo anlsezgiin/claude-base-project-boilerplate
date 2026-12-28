@@ -15,8 +15,10 @@ allowBuilds:
   esbuild: true
   msgpackr-extract: true
   unrs-resolver: true
-  # Its install script only prints an advert.
-  zeptomail: false
+
+# drizzle-kit still pulls an old esbuild with a known security problem through this package.
+overrides:
+  "@esbuild-kit/core-utils>esbuild": "^0.25.4"
 
 # @nest-lab/throttler-storage-redis works with Nest 12 but its peer range still says 11.
 peerDependencyRules:

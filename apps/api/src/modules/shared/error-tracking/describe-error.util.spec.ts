@@ -235,3 +235,24 @@ describe('round 2 patterns', () => {
     });
   });
 });
+
+describe('a login URL in a message', () => {
+  it.each([
+    "redis://default:secret'@cache",
+    'redis://default:secret/@cache',
+    'redis://default:secret"@cache',
+    "rediss://:secret'@cache",
+    'redis://secret/@cache',
+    'amqp://u:secret/more@mq/vhost',
+    '"redis://u:secret\'@cache",',
+  ])('hides %s', (value) => {
+    expect(hideValues(`connect ${value} failed`)).toBe(
+      'connect [hidden] failed',
+    );
+  });
+
+  it('keeps a URL without a login', () => {
+    const text = 'connect redis://cache:6379/1 failed';
+    expect(hideValues(text)).toBe(text);
+  });
+});

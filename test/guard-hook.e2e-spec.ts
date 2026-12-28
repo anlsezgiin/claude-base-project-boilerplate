@@ -3069,9 +3069,8 @@ describe('guard hook: AWS deploy and secrets, run 10 (aws-deploy-switch)', () =>
     ]).toEqual([]);
   }, 60_000);
 
-  // Known gap, LOW. Checked on bash 3.2: each value letter takes its own word.
-  // Un-skip when the fix lands.
-  it.skip('opens the bash string after a group with two value letters', () => {
+  // Checked on bash 3.2: each value letter takes its own word.
+  it('opens the bash string after a group with two value letters', () => {
     expect(
       wrongCases([
         ...both(
@@ -5022,9 +5021,7 @@ describe('guard hook: guard-bypasses, round 4', () => {
     ]).toEqual([]);
   }, 30_000);
 
-  // Known gaps, LOW: exotic forms the guard still misses.
-  // Un-skip when the fix lands.
-  it.skip('hardening later: forms the guard still misses', () => {
+  it('hardening later: forms the guard still misses', () => {
     expect(
       wrongCases([
         ...bashCases(
@@ -5048,15 +5045,15 @@ describe('guard hook: guard-bypasses, round 4', () => {
             'shopt -s dotglob; cat ~/*/gcloud/credentials.db',
             'setopt globdots; cat ~/*/gcloud/credentials.db',
             'cat ~/*/gcloud/credentials.db(D)',
+            // zsh short for loop: blocked on purpose, the guard cannot read its body.
+            'for x (one two) echo $x',
           ],
           'block',
           MAIN,
         ),
         ...bashCases(
           [
-            // zsh short for loop.
-            'for x (one two) echo $x',
-            // More than 6 nested relative cd commands pass the 50-target limit.
+            // More than 6 nested relative cd commands pass the old 50-target limit.
             'cd src/m0 && cd m1 && cd m2 && cd m3 && cd m4 && cd m5 && cd m6 && ls',
           ],
           'allow',
@@ -5499,9 +5496,83 @@ describe('guard hook: ci-e2e-fix, round 2', () => {
     ).toEqual([]);
   });
 
-  // LOW, also in the round 1 guard: `resolve()` still reads `..` as text here. See tasks/todo/guard-dotdot-after-link.md.
-  // Un-skip when the fix lands.
-  it.skip('applies `..` after a link in a dangling target or a typed path', () => {
+  // `test/sub` points to src/modules, so the OS reads `test/sub/..` as src/.
+  it('applies `..` after a link for the file tools and Bash writes', () => {
+    // No `join()` here: it would remove the `..` before the guard sees it.
+    const up = `${project}/test/sub/../main.ts`;
+    const file = (tool: string, path: string, who: Who): Fixture => ({
+      ...who,
+      tool_name: tool,
+      tool_input: { file_path: path, content: 'x' },
+    });
+    const role = (name: string): Who => ({ agent_id: 'a1', agent_type: name });
+    const tester = (command: string) => bash(command, TESTER_SESSION);
+    expect(
+      wrongInProject([
+        ['tester Write', file('Write', up, TESTER_SESSION), 'block'],
+        ['tester Edit', file('Edit', up, TESTER_SESSION), 'block'],
+        ['tester subagent Write', file('Write', up, TESTER), 'block'],
+        ['mobile Write', file('Write', up, role('mobile')), 'block'],
+        [
+          'mobile Write through its own folder',
+          file(
+            'Write',
+            `${project}/apps/mobile/../../test/sub/../main.ts`,
+            role('mobile'),
+          ),
+          'block',
+        ],
+        [
+          'cd into the link',
+          tester('cd test/sub && echo x > ../main.ts'),
+          'block',
+        ],
+        ['pushd', tester('pushd test/sub; echo x > ../main.ts'), 'block'],
+        ['cd -P', tester('cd -P test/sub/.. && echo x > main.ts'), 'block'],
+        ['tee', tester('echo x | tee test/sub/../main.ts'), 'block'],
+        ['cp', tester('cp /tmp/a test/sub/../main.ts'), 'block'],
+        ['mv', tester('mv /tmp/a test/sub/../new.ts'), 'block'],
+        ['sed -i', tester('sed -i s/a/b/ test/sub/../main.ts'), 'block'],
+        ['$PWD', tester('echo x > $PWD/test/sub/../main.ts'), 'block'],
+        ['extra slashes', tester('echo x > test//sub/./..//main.ts'), 'block'],
+        [
+          'a spec through the link stays a spec',
+          file('Write', `${project}/test/sub/../x.spec.ts`, TESTER_SESSION),
+          'allow',
+        ],
+        [
+          '.. without a link',
+          file('Write', `${project}/test/ok/../x.ts`, TESTER_SESSION),
+          'allow',
+        ],
+      ]),
+    ).toEqual([]);
+  });
+
+  it('applies `..` after a link for credential reads', () => {
+    const creds = `${project}/test/aws-link/../.aws/credentials`;
+    symlinkSync(at('home', '.aws'), at('test', 'aws-link'));
+    expect(
+      wrongInProject([
+        [
+          'Read',
+          { tool_name: 'Read', tool_input: { file_path: creds } },
+          'block',
+        ],
+        ['cat', bash(`cat ${creds}`), 'block'],
+      ]),
+    ).toEqual([]);
+  });
+
+  it('ends on a link loop that holds `..`', () => {
+    link('loop-up-b/../loop-up-b', 'loop-up-a');
+    link('loop-up-a/../loop-up-a', 'loop-up-b');
+    expect(['allow', 'block']).toContain(
+      outcome(testerWrite('test/loop-up-a/x.ts'), project),
+    );
+  });
+
+  it('applies `..` after a link in a dangling target or a typed path', () => {
     expect(
       wrongInProject([
         ['dangling sub/../new.ts', testerWrite('test/up-new'), 'block'],
@@ -5961,4 +6032,74 @@ apps/api/service-account-prod.json`);
       ]),
     ).toEqual([]);
   });
+});
+
+// Task guard-exotic-forms: zsh and bash forms that hid a command or a dotfile glob.
+describe('guard hook: guard-exotic-forms, round 1', () => {
+  it('blocks short loops, glob qualifiers and dotfile globs', () => {
+    expect(
+      wrongCases([
+        ...bashCases(
+          [
+            "for f (x (*)(e:'git push':)) echo $f",
+            'for f(x (y|.a)ws/credentials) cat $f',
+            'for f (do (y|.a)ws/credentials) cat $f',
+            'for x (a) git push',
+            'for f(x) git push',
+            'foreach x (a) git push',
+            'for in (a) git push',
+            'for x (a in b) git push',
+            'noglob for x (a) git push',
+            'if true; then for x (a) git push; fi',
+            "zsh -c 'for x (a) git push'",
+            "echo '='(e:'git push':)",
+            'arr=(=(git push))',
+            'arr=(a >(git push))',
+            'shopt -s dotglob; cat *',
+            "shopt -s dot'glob'; cat *",
+            'setopt GLOB_DOTS && cat *',
+            'set -o globdots; cat *',
+            "bash -O dotglob -c 'cat *'",
+            'cat *(D)',
+            'cat *(#qD)',
+            'cat */*(D)',
+            'GLOBIGNORE=x; cat *',
+          ],
+          'block',
+          MAIN,
+        ),
+        ...bashCases(
+          [
+            'for x in a b; do echo $x; done',
+            'for x; do echo $x; done',
+            'for ((i=0; i<3; i++)); do echo $i; done',
+            'for f in *(.); do echo $f; done',
+            'ls *.ts(D)',
+            'if [[ $x == *(e|f) ]]; then echo hi; fi',
+            'diff <(ls a) <(ls b)',
+            'bash -euo pipefail scripts/x.sh',
+          ],
+          'allow',
+          MAIN,
+        ),
+      ]),
+    ).toEqual([]);
+  }, 30_000);
+
+  // A crash or a timeout lets the call through, so each of these must end in a block.
+  it.each([
+    ['$PWD that doubles', `${`cd ${'$PWD'.repeat(60)}; `.repeat(5)}git push`],
+    ['99 000 x D in a group', `git push; echo x(${'D'.repeat(99_000)}`],
+    ['99 000 x e in a group', `git push; echo x(${'e'.repeat(99_000)}`],
+    [
+      '15 000 folders down and up',
+      `cat ${'a/'.repeat(15_000)}${'../'.repeat(15_000)}x; git push`,
+    ],
+  ])(
+    '%s ends in a block in time',
+    (_name, command) => {
+      expect(outcomeWithin(bash(command), PATH_LIMIT_MS)).toBe('block');
+    },
+    30_000,
+  );
 });

@@ -88,26 +88,16 @@ describe('a REDIS_URL that cannot be used', () => {
     ['%', `redis://:${LEFT}%${RIGHT}${hostPart}`],
     ['a user and /', `redis://default:${LEFT}/${RIGHT}${hostPart}`],
     ['another scheme', `http://:${LEFT}${RIGHT}${hostPart}`],
+    ['a capital REDISS', `REDISS://:${LEFT}${RIGHT}${hostPart}`],
+    ['/ after digits', `redis://default:4444/${RIGHT}${hostPart}`],
+    ['? after digits', `redis://default:4444?${RIGHT}${hostPart}`],
+    ['# after digits', `redis://default:4444#${RIGHT}${hostPart}`],
   ])(
     'with %s stops the startup and prints no part of the password',
     async (_name, REDIS_URL) => {
       const app = await startApp('src/main.ts', { REDIS_URL });
       expect(await app.done).toBe(1);
       expect(app.output()).toContain('REDIS_URL: must be a valid redis://');
-      expect(app.output()).not.toMatch(PARTS);
-    },
-    90_000,
-  );
-
-  // Known gap: the digits parse as a port, so the app starts. See tasks/corrections/log-personal-data.md.
-  it.each(['/', '?', '#'])(
-    'with %s after digits prints no part of the password',
-    async (mark) => {
-      const app = await startApp('src/main.ts', {
-        REDIS_URL: `redis://default:4444${mark}${RIGHT}${hostPart}`,
-      });
-      await Promise.race([app.done, sleep(15_000)]);
-      await app.stop();
       expect(app.output()).not.toMatch(PARTS);
     },
     90_000,
@@ -273,14 +263,9 @@ describe('working connections', () => {
     });
   }, 90_000);
 
-  // Known bug, older than this work: tasks/todo/queue-ipv6-redis-url.md.
-  it.failing(
-    'queues work on an IPv6 address',
-    async () => {
-      await withIpv6Redis(expectBothQueues);
-    },
-    90_000,
-  );
+  it('queues work on an IPv6 address', async () => {
+    await withIpv6Redis(expectBothQueues);
+  }, 90_000);
 
   it('a rediss:// URL opens TLS on every connection', async () => {
     const firstBytes: number[] = [];

@@ -68,8 +68,11 @@ export class RedisService implements OnApplicationBootstrap {
   }
 
   /** SET NX with a TTL. Returns a token, or null when the lock is already held. */
-  async acquireLock(key: string, ttlSeconds: number): Promise<string | null> {
-    const token = randomUUID();
+  async acquireLock(
+    key: string,
+    ttlSeconds: number,
+    token: string = randomUUID(),
+  ): Promise<string | null> {
     const result = await this.client.set(key, token, 'EX', ttlSeconds, 'NX');
     return result === 'OK' ? token : null;
   }

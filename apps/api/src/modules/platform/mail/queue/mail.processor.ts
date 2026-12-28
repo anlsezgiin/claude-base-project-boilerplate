@@ -17,8 +17,8 @@ const CONCURRENCY = Math.max(
   Number(process.env.QUEUE_CONCURRENCY ?? DEFAULT_QUEUE_CONCURRENCY),
 );
 
-// Dedup window for OTP mail. The key is claimed before the send so duplicate
-// jobs can't both send, and released on failure so retries still work.
+// Dedup window for OTP mail. The key is claimed before the send, so duplicate
+// jobs can't both send. It holds `sending:<job id>`, then `sent`.
 const MAIL_DEDUP_TTL_SECONDS = 900;
 
 /** Sends queued mail. A failed send throws, so BullMQ retries it. */
@@ -37,11 +37,14 @@ export class MailProcessor extends WorkerHost implements OnApplicationShutdown {
     const data = job.data;
 
     const dedupKey = `mail:sent:${data.template}:${data.to}:${data.code}`;
+    const claim = `sending:${job.id}`;
     const claimed = await this.redis.acquireLock(
       dedupKey,
       MAIL_DEDUP_TTL_SECONDS,
+      claim,
     );
-    if (!claimed) {
+    // Its own claim means that a shutdown stopped this job during the send, so it sends again.
+    if (!claimed && (await this.redis.get(dedupKey)) !== claim) {
       this.logger.debug(
         `Mail ${data.template} already sent; skipping duplicate`,
       );
@@ -54,6 +57,22 @@ export class MailProcessor extends WorkerHost implements OnApplicationShutdown {
       // Release the claim so BullMQ's retry can re-send.
       await this.redis.del(dedupKey);
       throw err;
+    }
+    await this.markSent(dedupKey);
+  }
+
+  /** Never throws: the mail is out, and a failed job would send it again. */
+  private async markSent(dedupKey: string): Promise<void> {
+    try {
+      await this.redis.setWithExpirySeconds(
+        dedupKey,
+        'sent',
+        MAIL_DEDUP_TTL_SECONDS,
+      );
+    } catch (err) {
+      this.logger.warn(
+        `Could not mark a mail as sent: ${describeError(err).message}`,
+      );
     }
   }
 

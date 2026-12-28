@@ -5,12 +5,27 @@ const optionalNumber = z.coerce.number().int().positive().optional();
 /** Checked here, because `new URL()` and the Redis client print a bad URL with its password. */
 function isRedisUrl(value: string): boolean {
   try {
-    const { username, password } = new URL(value);
+    const { username, password, pathname, search, hash } = new URL(value);
     decodeURIComponent(username + password);
-    return /^rediss?:\/\//i.test(value);
+    // An @ after the host means that a / ? or # in the password cut the URL too early.
+    if (`${pathname}${search}${hash}`.includes('@')) return false;
+    // Lowercase only: ioredis does not turn TLS on for `REDISS://`.
+    return /^rediss?:\/\//.test(value);
   } catch {
     return false;
   }
+}
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+/** Mail holds a token and login codes, so plain http is only for a fake server on this machine. */
+function isMailUrl(value: string): boolean {
+  if (!URL.canParse(value)) return false;
+  const { protocol, hostname } = new URL(value);
+  return (
+    protocol === 'https:' ||
+    (protocol === 'http:' && LOOPBACK_HOSTS.has(hostname))
+  );
 }
 
 // Unknown keys pass through, so webhooks can read their own env vars by name.
@@ -67,7 +82,10 @@ export const envSchema = z
     RATE_LIMIT_REDIS_PREFIX: z.string().default('throttle:'),
 
     // Mail (ZeptoMail). Mail is skipped with a warning until these are set.
-    ZEPTOMAIL_URL: z.url().optional(),
+    ZEPTOMAIL_URL: z
+      .string()
+      .refine(isMailUrl, { message: 'must be a valid https:// URL' })
+      .optional(),
     ZEPTOMAIL_TOKEN: z.string().optional(),
     MAIL_FROM_ADDRESS: z.email().optional(),
     MAIL_FROM_NAME: z.string().optional(),

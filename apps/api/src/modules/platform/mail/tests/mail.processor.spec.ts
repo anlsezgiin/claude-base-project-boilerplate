@@ -12,13 +12,15 @@ describe('MailProcessor', () => {
     sendPasswordResetEmail: jest.fn<Promise<void>, [string, string]>(),
   };
   const redis = {
-    acquireLock: jest.fn<Promise<string | null>, [string, number]>(),
+    acquireLock: jest.fn<Promise<string | null>, [string, number, string]>(),
+    get: jest.fn<Promise<string | null>, [string]>(),
+    setWithExpirySeconds: jest.fn<Promise<void>, [string, string, number]>(),
     del: jest.fn<Promise<number>, [string]>(),
   };
 
   let processor: MailProcessor;
 
-  const job = (data: MailJob) => ({ data }) as Job<MailJob>;
+  const job = (data: MailJob, id = '1') => ({ data, id }) as Job<MailJob>;
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -26,6 +28,8 @@ describe('MailProcessor', () => {
     mail.sendPasswordResetEmail.mockResolvedValue(undefined);
     redis.acquireLock.mockResolvedValue('token');
     redis.del.mockResolvedValue(1);
+    redis.get.mockResolvedValue('sent');
+    redis.setWithExpirySeconds.mockResolvedValue(undefined);
 
     const moduleRef = await Test.createTestingModule({
       providers: [
@@ -44,6 +48,7 @@ describe('MailProcessor', () => {
     expect(redis.acquireLock).toHaveBeenCalledWith(
       'mail:sent:verify-email:a@b.c:456',
       900,
+      'sending:1',
     );
     expect(mail.sendVerificationEmail).toHaveBeenCalledWith('a@b.c', '456');
     expect(mail.sendPasswordResetEmail).not.toHaveBeenCalled();
@@ -57,6 +62,7 @@ describe('MailProcessor', () => {
     expect(redis.acquireLock).toHaveBeenCalledWith(
       'mail:sent:password-reset:a@b.c:789',
       900,
+      'sending:1',
     );
     expect(mail.sendPasswordResetEmail).toHaveBeenCalledWith('a@b.c', '789');
     expect(mail.sendVerificationEmail).not.toHaveBeenCalled();
@@ -144,5 +150,55 @@ describe('MailProcessor', () => {
     expect(redis.del).toHaveBeenCalledWith(
       'mail:sent:password-reset:a@b.c:123',
     );
+  });
+
+  const otp: MailJob = { template: 'verify-email', to: 'a@b.c', code: '1' };
+  const key = 'mail:sent:verify-email:a@b.c:1';
+
+  it('marks the key as sent only after the send', async () => {
+    mail.sendVerificationEmail.mockImplementation(async () => {
+      expect(redis.setWithExpirySeconds).not.toHaveBeenCalled();
+    });
+    await processor.process(job(otp));
+    expect(redis.setWithExpirySeconds).toHaveBeenCalledWith(key, 'sent', 900);
+  });
+
+  it('sends again when the key holds its own claim', async () => {
+    redis.acquireLock.mockResolvedValue(null);
+    redis.get.mockResolvedValue('sending:7');
+    await processor.process(job(otp, '7'));
+    expect(mail.sendVerificationEmail).toHaveBeenCalledTimes(1);
+    expect(redis.setWithExpirySeconds).toHaveBeenCalledWith(key, 'sent', 900);
+  });
+
+  it.each(['sending:8', 'sending:77', 'sent', 'an-old-random-token', null])(
+    'skips when the key holds %s',
+    async (held) => {
+      redis.acquireLock.mockResolvedValue(null);
+      redis.get.mockResolvedValue(held);
+      await processor.process(job(otp, '7'));
+      expect(mail.sendVerificationEmail).not.toHaveBeenCalled();
+      expect(redis.setWithExpirySeconds).not.toHaveBeenCalled();
+      expect(redis.del).not.toHaveBeenCalled();
+    },
+  );
+
+  it('does not mark a failed send', async () => {
+    mail.sendVerificationEmail.mockRejectedValue(new Error('down'));
+    await expect(processor.process(job(otp))).rejects.toThrow('down');
+    expect(redis.setWithExpirySeconds).not.toHaveBeenCalled();
+  });
+
+  it('does not fail the job when marking fails, and logs no address', async () => {
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    redis.setWithExpirySeconds.mockRejectedValue(
+      new Error('Connection is closed.'),
+    );
+    await expect(processor.process(job(otp))).resolves.toBeUndefined();
+    expect(String(warn.mock.calls[0]?.[0])).not.toContain('a@b.c');
+    expect(redis.del).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 });

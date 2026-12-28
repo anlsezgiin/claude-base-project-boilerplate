@@ -362,7 +362,8 @@ describe('main.ts and migrate.ts', () => {
       // Reports one error as soon as the app answers on its port.
       writeFileSync(
         preload,
-        `const timer = setInterval(async () => {
+        // Worker threads (pino-pretty) load this too, and they have no app.
+        `const timer = require('node:worker_threads').isMainThread && setInterval(async () => {
   try {
     await fetch('http://127.0.0.1:' + process.env.PORT + '/health');
   } catch {

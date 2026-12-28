@@ -248,7 +248,6 @@ describe('REDIS_URL', () => {
     'redis://:e2e@127.0.0.1:56379',
     'redis://default:p%2F%3F%23%25@cache:6379',
     'rediss://default:pw@cache.example:6380/0',
-    'REDISS://cache.example',
     'redis://[::1]:6379',
     'redis://:pw@[2001:db8::1]:6379/1',
   ])('accepts %s', (REDIS_URL) => {
@@ -270,12 +269,61 @@ describe('REDIS_URL', () => {
     expect(() => validateEnv({ REDIS_URL })).not.toThrow(new RegExp(MARK));
   });
 
-  // Known gap: the digits parse as a port. See tasks/corrections/log-personal-data.md.
-  it.failing.each(['/', '?', '#'])(
+  it.each(['/', '?', '#'])(
     'refuses an unencoded %s after digits in the password',
     (mark) => {
       const REDIS_URL = `redis://default:4444${mark}${MARK}@cache:6379`;
       expect(issuesFor({ REDIS_URL })).toEqual(['REDIS_URL']);
     },
   );
+
+  it.each(['REDISS://', 'Rediss://', 'REDIS://', ' rediss://'])(
+    'refuses %j, which would not turn TLS on',
+    (scheme) => {
+      const REDIS_URL = `${scheme}:pw@cache:6379`;
+      expect(issuesFor({ REDIS_URL })).toEqual(['REDIS_URL']);
+    },
+  );
+
+  it.each([
+    'redis://cache:6379/0?name=a@b',
+    'redis://cache:6379#a@b',
+    'redis://default:4444/x@y@cache:6379',
+  ])('refuses an @ after the host: %s', (REDIS_URL) => {
+    expect(issuesFor({ REDIS_URL })).toEqual(['REDIS_URL']);
+  });
+
+  it('accepts an unencoded @ inside the password', () => {
+    expect(issuesFor({ REDIS_URL: 'redis://:p@ss@cache:6379/1' })).toEqual([]);
+  });
+});
+
+describe('ZEPTOMAIL_URL', () => {
+  it.each([
+    'https://api.zeptomail.com/',
+    'https://api.zeptomail.eu/v1.1/email',
+    'HTTPS://api.zeptomail.com',
+    'http://127.0.0.1:3999/',
+    'http://localhost:3999/v1.1/email',
+    'http://[::1]:3999',
+  ])('accepts %s', (ZEPTOMAIL_URL) => {
+    expect(issuesFor({ ZEPTOMAIL_URL })).toEqual([]);
+  });
+
+  it.each([
+    '',
+    'api.zeptomail.com/',
+    'http://api.zeptomail.com/',
+    'http://127.0.0.1.evil.example/',
+    'http://localhost.evil.example/',
+    'http://localhost@evil.example/',
+    'http://127.0.0.1:80@evil.example/',
+    'http://0.0.0.0/',
+    'http://10.0.0.1/',
+    'http://[::ffff:8.8.8.8]/',
+    'ftp://127.0.0.1/',
+    'javascript:alert(1)',
+  ])('refuses %j', (ZEPTOMAIL_URL) => {
+    expect(issuesFor({ ZEPTOMAIL_URL })).toEqual(['ZEPTOMAIL_URL']);
+  });
 });
