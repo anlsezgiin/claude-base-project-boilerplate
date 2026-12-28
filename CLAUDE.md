@@ -126,7 +126,7 @@ Write them in the MD language above. Code, comments, READMEs, `.claude/` and thi
 ```
 docs/            (gitignored*) PLAN.md, ROADMAP.md, CHANGELOG.md
 tasks/           (gitignored)  todo/, in-progress/, done/, test-logs/, corrections/
-communication/   (gitignored*) frontend/, backend/, flutter/, design/   for people outside this repo
+communication/   (gitignored*) frontend/, backend/, design/   for people outside this repo
                  each with inbox/, will-send/, sent-waiting/, sent-done/
 internal/        (committed)   INTERNAL_CHANGELOG.md
 design/, marketing/, store/, product/   (committed)

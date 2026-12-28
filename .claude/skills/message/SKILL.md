@@ -8,7 +8,7 @@ argument-hint: "<team> <topic>"
 
 Write in the MD language from `CLAUDE.md` → Project info. Short, plain sentences.
 
-This is only for people outside this repo. Work for our own mobile, web, design or marketing goes to the role agents (see `CLAUDE.md` → Team), never through a message. `<team>` is `frontend`, `backend`, `flutter` or `design`. Create another folder when none fits.
+This is only for people outside this repo. Work for our own mobile, web, design or marketing goes to the role agents (see `CLAUDE.md` → Team), never through a message. `<team>` is `frontend`, `backend` or `design`. Create another folder when none fits.
 
 ## Write a new message
 
