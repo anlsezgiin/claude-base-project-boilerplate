@@ -6103,3 +6103,37 @@ describe('guard hook: guard-exotic-forms, round 1', () => {
     30_000,
   );
 });
+
+describe('guard hook: project-setup folder commands', () => {
+  const skill = readFileSync(
+    join(ROOT, '.claude', 'skills', 'project-setup', 'SKILL.md'),
+    'utf8',
+  );
+  const section = skill.split(/^## /m).find((part) => part.startsWith('3. '));
+  const block = /^```bash\n([\s\S]*?)^```/m.exec(section ?? '')?.[1]?.trim();
+
+  it('lets the main session run the folder block, whole and line by line', () => {
+    expect(block).toMatch(/^mkdir -p /);
+    const commands = block ?? '';
+    expect(
+      wrongCases(bashCases([commands, ...commands.split('\n')], 'allow', MAIN)),
+    ).toEqual([]);
+  });
+
+  // A slash inside braces stays blocked: loosening that could open a way to env files.
+  it('blocks a brace list with a slash that builds an env file name', () => {
+    expect(
+      wrongCases(
+        bashCases(
+          [
+            'cat {apps/.e,y}nv',
+            'cat {apps/api/.e,y}nv',
+            'cp {apps/.e,y}nv notes.txt',
+          ],
+          'block',
+          MAIN,
+        ),
+      ),
+    ).toEqual([]);
+  });
+});
