@@ -27,8 +27,11 @@ Update the "Project info" block in `CLAUDE.md`. Keep its format, replace every N
 ```bash
 mkdir -p docs tasks/{todo,in-progress,done,test-logs,corrections}
 mkdir -p communication/{frontend,backend,design}/{inbox,will-send,sent-waiting,sent-done}
-mkdir -p design/assets marketing/{campaigns,posts,assets} store/{listing,releases,screenshots} product/{brief,specs,research,legal,metrics/{reports,raw},support/{replies,raw}}
+mkdir -p design/assets marketing/{campaigns,posts,assets} store/{listing,releases,screenshots} product/{brief,specs,research,legal}
+mkdir -p product/metrics/{reports,raw} product/support/{replies,raw}
 ```
+
+Keep `/` out of the `{...}` lists. The guard cannot read them and blocks the command.
 
 - `docs/PLAN.md`, `docs/ROADMAP.md`, `docs/CHANGELOG.md` from `.claude/templates/plan.md`, `roadmap.md`, `changelog.md`.
 - More than one dev: `internal/INTERNAL_CHANGELOG.md` from `.claude/templates/internal-changelog.md`.
